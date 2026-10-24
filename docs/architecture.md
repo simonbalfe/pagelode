@@ -167,12 +167,16 @@ stateDiagram-v2
 
 Accepted HTML remains in Go for deterministic processing:
 
-1. Parse the document with GoQuery.
+1. Parse the document with GoQuery and remove overlays: dialogs, `role="dialog"` and `aria-modal` regions, and cookie-consent containers.
 2. Attempt article extraction with Readeck's Go Readability implementation.
-3. If the readable article is too small, clean the body and convert it to Markdown.
-4. Add selected JSON-LD and page-description facts.
-5. Collect, normalize, deduplicate, and sort up to 100 same-site links.
-6. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
+3. In `auto` mode, compare the article's text with the visible text of the cleaned page body. When the article covers under half of it, the page is a listing, feed, repository, or Q&A page rather than an article, so convert the cleaned body instead. `article` always keeps the article and `full` always converts the body. The cleaned body drops navigation, headers, footers, asides, forms, hidden elements, and small `aria-hidden` decorations; `aria-hidden` regions with 200 or more characters stay because frameworks wrap real content in them.
+4. When the article is smaller than 250 characters, convert the cleaned body.
+5. Resolve every link against the page URL and convert tables to Markdown tables.
+6. Add selected JSON-LD and page-description facts.
+7. Collect, normalize, deduplicate, and sort up to 100 same-site links.
+8. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
+
+An HTTP page with fewer than 500 readable characters and three or more `script[src]` tags is treated as an unrendered JavaScript page: the attempt is recorded as `thin` and the page goes to the browser stage. If the browser and CapSolver both fail, the thin HTTP content is returned instead of a failure.
 
 ```mermaid
 flowchart LR

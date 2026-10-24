@@ -18,11 +18,13 @@ The `/extract` response contains:
 
 `maxChars` limits the returned Markdown in Unicode characters. It defaults to 12000; `0` returns the whole page. A negative value returns `400`.
 
+`mode` is `auto` (default), `article`, or `full`; see [content extraction](architecture.md#content-extraction). An unknown value returns `400`.
+
 The API serves the same operations as the CLI:
 
 | Endpoint | CLI equivalent | Body |
 |---|---|---|
-| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars"}` |
+| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode"}` |
 | `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore"}` |
 | `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |
 | `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render"}` |

@@ -9,14 +9,19 @@ import (
 	"time"
 )
 
-const DefaultMaxCharacters = 12_000
+const (
+	DefaultMaxCharacters  = 12_000
+	thinContentCharacters = 500
+	thinContentScripts    = 3
+)
 
 type Options struct {
 	MaxCharacters int
+	Mode          Mode
 }
 
 func DefaultOptions() Options {
-	return Options{MaxCharacters: DefaultMaxCharacters}
+	return Options{MaxCharacters: DefaultMaxCharacters, Mode: ModeAuto}
 }
 
 const OutcomeNeedsBrowser = "needs_browser"
@@ -172,11 +177,11 @@ func (s *Service) tryPatchright(ctx context.Context, state *runState, session Se
 
 func (s *Service) tryCapSolver(ctx context.Context, state *runState, session Session) (Result, error) {
 	if s.capsolver == nil || state.tried[ProviderCapSolver] {
-		return failedResult(*state, Document{Provider: ProviderCapSolver, Type: ContentUnknown}, "failed"), nil
+		return settledFailure(*state, Document{Provider: ProviderCapSolver, Type: ContentUnknown}, "failed"), nil
 	}
 	document, classification, ok := s.attempt(ctx, state, ProviderCapSolver, s.capsolver, session)
 	if !ok {
-		return failedResult(*state, Document{Provider: ProviderCapSolver, Type: ContentUnknown}, "failed"), nil
+		return settledFailure(*state, Document{Provider: ProviderCapSolver, Type: ContentUnknown}, "failed"), nil
 	}
 	if result, done := s.resolveDocument(state, document, classification); done {
 		return result, nil
@@ -184,7 +189,14 @@ func (s *Service) tryCapSolver(ctx context.Context, state *runState, session Ses
 	if classification.Kind == Dead {
 		return failedResult(*state, document, "dead"), nil
 	}
-	return failedResult(*state, document, "failed"), nil
+	return settledFailure(*state, document, "failed"), nil
+}
+
+func settledFailure(state runState, document Document, outcome string) Result {
+	if state.thin != nil {
+		return successResult(state, state.thin.document, state.thin.content, state.thin.links, state.thin.title)
+	}
+	return failedResult(state, document, outcome)
 }
 
 func (s *Service) attempt(ctx context.Context, state *runState, provider Provider, fetcher Fetcher, session Session) (Document, Verdict, bool) {
@@ -229,11 +241,23 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 		}
 		return successResult(*state, document, bounded(document.Text, state.maxCharacters), nil, document.Title), true
 	case ContentHTML:
-		extracted, err := ExtractHTML(document.HTML, document.FinalURL)
+		extracted, err := ExtractHTML(document.HTML, document.FinalURL, state.mode)
 		if err != nil || strings.TrimSpace(extracted.Content) == "" {
 			if last := len(state.attempts) - 1; last >= 0 {
 				state.attempts[last].Outcome = "empty"
 				state.attempts[last].Detail = "no readable content"
+			}
+			return Result{}, false
+		}
+		if document.Provider == ProviderTLS && state.thin == nil && extracted.ReadableCharacters < thinContentCharacters && extracted.ScriptCount >= thinContentScripts {
+			title := document.Title
+			if title == "" {
+				title = extracted.Title
+			}
+			state.thin = &thinContent{document: document, content: bounded(extracted.Content, state.maxCharacters), links: extracted.Links, title: title}
+			if last := len(state.attempts) - 1; last >= 0 {
+				state.attempts[last].Outcome = "thin"
+				state.attempts[last].Detail = fmt.Sprintf("little readable content with %d scripts", extracted.ScriptCount)
 			}
 			return Result{}, false
 		}
@@ -247,6 +271,13 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 	}
 }
 
+type thinContent struct {
+	document Document
+	content  string
+	links    []string
+	title    string
+}
+
 type runState struct {
 	target          string
 	host            string
@@ -255,17 +286,23 @@ type runState struct {
 	deferOnCapacity bool
 	capacityErr     error
 	maxCharacters   int
+	mode            Mode
+	thin            *thinContent
 }
 
 func newRunState(input string, options Options) (runState, error) {
 	if options.MaxCharacters < 0 {
 		return runState{}, errors.New("extract: max characters must not be negative")
 	}
+	mode, err := ParseMode(string(options.Mode))
+	if err != nil {
+		return runState{}, err
+	}
 	target, err := parseURL(input)
 	if err != nil {
 		return runState{}, err
 	}
-	return runState{target: target.String(), host: target.Hostname(), tried: make(map[Provider]bool), maxCharacters: options.MaxCharacters}, nil
+	return runState{target: target.String(), host: target.Hostname(), tried: make(map[Provider]bool), maxCharacters: options.MaxCharacters, mode: mode}, nil
 }
 
 func needsBrowserResult(state runState) Result {

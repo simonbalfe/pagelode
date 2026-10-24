@@ -168,16 +168,17 @@ func capSolver(configuration Config) (fetch.Fetcher, browser.Tasks, error) {
 	return client, api, nil
 }
 
-func defineExtractFlags(flags *flag.FlagSet) (*bool, *int) {
+func defineExtractFlags(flags *flag.FlagSet) (*bool, *int, *string) {
 	jsonOutput := flags.Bool("json", false, "print the complete JSON result")
 	flags.BoolVar(jsonOutput, "j", false, "print the complete JSON result")
 	maxChars := flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)")
-	return jsonOutput, maxChars
+	mode := flags.String("mode", string(fetch.ModeAuto), "content to keep: auto, article (main article only), or full (whole page)")
+	return jsonOutput, maxChars, mode
 }
 
 func (a *application) extract(configuration Config, args []string, stdout io.Writer, stderr io.Writer) error {
 	flags := newFlagSet("", stderr)
-	jsonOutput, maxChars := defineExtractFlags(flags)
+	jsonOutput, maxChars, mode := defineExtractFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			writeRootHelp(stdout)
@@ -191,7 +192,7 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *maxChars})
+	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *maxChars, Mode: fetch.Mode(*mode)})
 	if err != nil {
 		return err
 	}

@@ -225,3 +225,69 @@ func TestExtractLimitsContentUnlessMaxCharactersIsZero(t *testing.T) {
 		t.Fatal("Extract() accepted a negative MaxCharacters")
 	}
 }
+
+func thinDocument(scripts int) Document {
+	return Document{
+		Provider:   ProviderTLS,
+		StatusCode: 200,
+		FinalURL:   "https://example.com/",
+		Type:       ContentHTML,
+		HTML:       `<html><head><title>Story</title></head><body><p>Short intro before the application takes over.</p>` + strings.Repeat(`<script src="/bundle.js"></script>`, scripts) + `</body></html>`,
+	}
+}
+
+func TestThinScriptPageIsRenderedInTheBrowser(t *testing.T) {
+	t.Parallel()
+	httpFetcher := &stubFetcher{document: thinDocument(3)}
+	browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
+
+	result, err := testService(httpFetcher, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", DefaultOptions())
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if result.Provider != ProviderPatchright || browserFetcher.calls != 1 {
+		t.Fatalf("provider = %q, browser calls = %d; want patchright and 1 call", result.Provider, browserFetcher.calls)
+	}
+	if got := result.Attempts[0].Outcome; got != "thin" {
+		t.Errorf("first attempt outcome = %q, want thin", got)
+	}
+}
+
+func TestThinPageIsReturnedWhenTheBrowserCannotRenderIt(t *testing.T) {
+	t.Parallel()
+	httpFetcher := &stubFetcher{document: thinDocument(3)}
+	browserFetcher := &stubFetcher{err: errors.New("browser unavailable")}
+
+	result, err := testService(httpFetcher, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", DefaultOptions())
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if result.Outcome != "ok" || result.Provider != ProviderTLS || !strings.Contains(result.Content, "Short intro") {
+		t.Fatalf("result = outcome %q provider %q content %q; want the HTTP content", result.Outcome, result.Provider, result.Content)
+	}
+	if len(result.Attempts) != 2 {
+		t.Errorf("attempts = %d, want the thin HTTP attempt and the failed browser attempt", len(result.Attempts))
+	}
+}
+
+func TestShortPageWithoutScriptsStaysOnHTTP(t *testing.T) {
+	t.Parallel()
+	httpFetcher := &stubFetcher{document: thinDocument(0)}
+	browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
+
+	result, err := testService(httpFetcher, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", DefaultOptions())
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if result.Provider != ProviderTLS || browserFetcher.calls != 0 {
+		t.Fatalf("provider = %q, browser calls = %d; want tls and no browser call", result.Provider, browserFetcher.calls)
+	}
+}
+
+func TestExtractRejectsUnknownModes(t *testing.T) {
+	t.Parallel()
+	service := testService(&stubFetcher{document: usableDocument(ProviderTLS)}, nil, nil, nil)
+	if _, err := service.Extract(context.Background(), "https://example.com", Options{Mode: "everything"}); err == nil {
+		t.Fatal("Extract() accepted an unknown mode")
+	}
+}

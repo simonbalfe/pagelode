@@ -71,6 +71,7 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	input := struct {
 		URL      string `json:"url"`
 		MaxChars *int   `json:"maxChars"`
+		Mode     string `json:"mode"`
 	}{}
 	if err := decoder.Decode(&input); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -82,6 +83,7 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	}
 
 	options := fetch.DefaultOptions()
+	options.Mode = fetch.Mode(input.Mode)
 	if input.MaxChars != nil {
 		options.MaxCharacters = *input.MaxChars
 	}

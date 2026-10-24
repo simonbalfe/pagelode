@@ -87,3 +87,18 @@ func TestExtractMaxChars(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractRejectsUnknownMode(t *testing.T) {
+	t.Parallel()
+
+	routes := fetch.NewRoutes(time.Hour, nil)
+	extractor := fetch.NewService(apiFetcher{}, nil, nil, routes, fetch.NewClearances(time.Hour))
+	server := New(extractor, nil, fetch.NewLimiter(2, 2), routes, time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	request := httptest.NewRequest(http.MethodPost, "/extract", bytes.NewBufferString(`{"url":"https://example.com","mode":"everything"}`))
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body = %s", response.Code, response.Body.String())
+	}
+}
