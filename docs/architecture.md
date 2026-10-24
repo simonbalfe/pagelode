@@ -172,7 +172,7 @@ Accepted HTML remains in Go for deterministic processing:
 3. If the readable article is too small, clean the body and convert it to Markdown.
 4. Add selected JSON-LD and page-description facts.
 5. Collect, normalize, deduplicate, and sort up to 100 same-site links.
-6. Limit returned Markdown to 12,000 Unicode characters.
+6. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
 
 ```mermaid
 flowchart LR

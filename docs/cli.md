@@ -36,6 +36,7 @@ Loads one page through the waterfall and prints clean Markdown. `pagelode <URL>`
 | Option | Default | Effect |
 |---|---|---|
 | `--json`, `-j` | off | Print the complete result: content, title, links, provider, and every loader attempt |
+| `--max-chars` | 12000 | Maximum Markdown characters returned; longer content is cut and ends with `[truncated]`. `0` returns the whole page. Negative values are rejected. `extract batch` always uses the default |
 
 ### `pagelode extract batch`
 

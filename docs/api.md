@@ -16,11 +16,13 @@ The `/extract` response contains:
 - `provider`: the loader that succeeded
 - `attempts`: what PageLode tried and why it escalated
 
+`maxChars` limits the returned Markdown in Unicode characters. It defaults to 12000; `0` returns the whole page. A negative value returns `400`.
+
 The API serves the same operations as the CLI:
 
 | Endpoint | CLI equivalent | Body |
 |---|---|---|
-| `POST /extract` | `pagelode <URL>` | `{"url"}` |
+| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars"}` |
 | `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore"}` |
 | `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |
 | `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render"}` |

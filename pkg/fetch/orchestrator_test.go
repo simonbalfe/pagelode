@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,7 +36,7 @@ func TestHTTPResultsNeedingABrowserUseTheBrowserService(t *testing.T) {
 			routes := NewRoutes(time.Hour, nil)
 			service := NewService(httpFetcher, browserFetcher, nil, routes, NewClearances(time.Hour))
 
-			result, err := service.Extract(context.Background(), "https://example.com")
+			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
 			if err != nil {
 				t.Fatalf("Extract() error = %v", err)
 			}
@@ -56,7 +57,7 @@ func TestProtectedDomainStartsWithTheBrowser(t *testing.T) {
 	browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
 	service := testService(httpFetcher, browserFetcher, nil, []string{"crunchbase.com"})
 
-	result, err := service.Extract(context.Background(), "https://www.crunchbase.com/organization/example")
+	result, err := service.Extract(context.Background(), "https://www.crunchbase.com/organization/example", DefaultOptions())
 	if err != nil {
 		t.Fatalf("Extract() error = %v", err)
 	}
@@ -79,7 +80,7 @@ func TestBlockedBrowserEscalatesToCapSolver(t *testing.T) {
 	capSolverFetcher := &stubFetcher{document: usableDocument(ProviderCapSolver)}
 	service := testService(httpFetcher, browserFetcher, capSolverFetcher, []string{"example.com"})
 
-	result, err := service.Extract(context.Background(), "https://example.com")
+	result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
 	if err != nil {
 		t.Fatalf("Extract() error = %v", err)
 	}
@@ -169,7 +170,7 @@ func TestExtractStillFallsBackToCapSolverWhenTheBrowserIsFull(t *testing.T) {
 	capSolverFetcher := &stubFetcher{document: usableDocument(ProviderCapSolver)}
 	service := testService(&stubFetcher{document: shell}, &stubFetcher{err: ErrSaturated}, capSolverFetcher, nil)
 
-	result, err := service.Extract(context.Background(), "https://example.com")
+	result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
 	if err != nil {
 		t.Fatalf("Extract() error = %v", err)
 	}
@@ -190,5 +191,37 @@ func usableDocument(provider Provider) Document {
 		Title:      "Example",
 		Type:       ContentHTML,
 		HTML:       `<html><head><title>Example</title></head><body><main><h1>Example</h1><p>This page contains enough readable content for the extraction pipeline to accept it successfully without another browser escalation.</p></main></body></html>`,
+	}
+}
+
+func TestExtractLimitsContentUnlessMaxCharactersIsZero(t *testing.T) {
+	t.Parallel()
+	text := strings.Repeat("a", DefaultMaxCharacters*2)
+	document := Document{Provider: ProviderTLS, StatusCode: 200, FinalURL: "https://example.com/", Type: ContentText, Text: text}
+
+	for _, test := range []struct {
+		name    string
+		options Options
+		want    string
+	}{
+		{name: "default", options: DefaultOptions(), want: strings.Repeat("a", DefaultMaxCharacters) + "\n\n[truncated]"},
+		{name: "custom", options: Options{MaxCharacters: 10}, want: strings.Repeat("a", 10) + "\n\n[truncated]"},
+		{name: "unlimited", options: Options{}, want: text},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			service := testService(&stubFetcher{document: document}, nil, nil, nil)
+			result, err := service.Extract(context.Background(), "https://example.com", test.options)
+			if err != nil {
+				t.Fatalf("Extract() error = %v", err)
+			}
+			if result.Content != test.want {
+				t.Fatalf("content length = %d, want %d", len(result.Content), len(test.want))
+			}
+		})
+	}
+
+	if _, err := testService(&stubFetcher{document: document}, nil, nil, nil).Extract(context.Background(), "https://example.com", Options{MaxCharacters: -1}); err == nil {
+		t.Fatal("Extract() accepted a negative MaxCharacters")
 	}
 }

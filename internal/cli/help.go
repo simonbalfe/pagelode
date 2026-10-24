@@ -101,6 +101,7 @@ uses the browser service only when the page needs it, and prints clean Markdown.
 				"pagelode example.com",
 				"pagelode extract https://example.com/article",
 				"pagelode --json example.com",
+				"pagelode --max-chars 0 example.com",
 			},
 			flags:   func(flags *flag.FlagSet) { defineExtractFlags(flags) },
 			aliases: map[string]string{"json": "j"},

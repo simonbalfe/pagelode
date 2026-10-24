@@ -68,9 +68,10 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	request.Body = http.MaxBytesReader(response, request.Body, maximumRequestBytes)
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
-	var input struct {
-		URL string `json:"url"`
-	}
+	input := struct {
+		URL      string `json:"url"`
+		MaxChars *int   `json:"maxChars"`
+	}{}
 	if err := decoder.Decode(&input); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
@@ -78,6 +79,11 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	if err := ensureEOF(decoder); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": "request body must contain one JSON object"})
 		return
+	}
+
+	options := fetch.DefaultOptions()
+	if input.MaxChars != nil {
+		options.MaxCharacters = *input.MaxChars
 	}
 
 	ctx, cancel := context.WithTimeout(request.Context(), s.timeout)
@@ -88,7 +94,7 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	)
 	started := time.Now()
 	limitErr := s.extractLimiter.Run(ctx, func() error {
-		result, err = s.extractor.Extract(ctx, input.URL)
+		result, err = s.extractor.Extract(ctx, input.URL, options)
 		return err
 	})
 	if limitErr != nil {

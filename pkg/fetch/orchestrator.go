@@ -9,7 +9,15 @@ import (
 	"time"
 )
 
-const maximumContentCharacters = 12_000
+const DefaultMaxCharacters = 12_000
+
+type Options struct {
+	MaxCharacters int
+}
+
+func DefaultOptions() Options {
+	return Options{MaxCharacters: DefaultMaxCharacters}
+}
 
 const OutcomeNeedsBrowser = "needs_browser"
 
@@ -57,8 +65,8 @@ func NewService(httpFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fe
 	}
 }
 
-func (s *Service) Extract(ctx context.Context, input string) (Result, error) {
-	state, err := newRunState(input)
+func (s *Service) Extract(ctx context.Context, input string, options Options) (Result, error) {
+	state, err := newRunState(input, options)
 	if err != nil {
 		return Result{}, err
 	}
@@ -70,7 +78,7 @@ func (s *Service) Extract(ctx context.Context, input string) (Result, error) {
 }
 
 func (s *Service) ExtractHTTP(ctx context.Context, input string) (Result, error) {
-	state, err := newRunState(input)
+	state, err := newRunState(input, DefaultOptions())
 	if err != nil {
 		return Result{}, err
 	}
@@ -82,7 +90,7 @@ func (s *Service) ExtractHTTP(ctx context.Context, input string) (Result, error)
 }
 
 func (s *Service) ExtractBrowser(ctx context.Context, input string) (Result, error) {
-	state, err := newRunState(input)
+	state, err := newRunState(input, DefaultOptions())
 	if err != nil {
 		return Result{}, err
 	}
@@ -219,7 +227,7 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 		if strings.TrimSpace(document.Text) == "" {
 			return Result{}, false
 		}
-		return successResult(*state, document, bounded(document.Text), nil, document.Title), true
+		return successResult(*state, document, bounded(document.Text, state.maxCharacters), nil, document.Title), true
 	case ContentHTML:
 		extracted, err := ExtractHTML(document.HTML, document.FinalURL)
 		if err != nil || strings.TrimSpace(extracted.Content) == "" {
@@ -233,7 +241,7 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 		if title == "" {
 			title = extracted.Title
 		}
-		return successResult(*state, document, bounded(extracted.Content), extracted.Links, title), true
+		return successResult(*state, document, bounded(extracted.Content, state.maxCharacters), extracted.Links, title), true
 	default:
 		return Result{}, false
 	}
@@ -246,14 +254,18 @@ type runState struct {
 	attempts        []Attempt
 	deferOnCapacity bool
 	capacityErr     error
+	maxCharacters   int
 }
 
-func newRunState(input string) (runState, error) {
+func newRunState(input string, options Options) (runState, error) {
+	if options.MaxCharacters < 0 {
+		return runState{}, errors.New("extract: max characters must not be negative")
+	}
 	target, err := parseURL(input)
 	if err != nil {
 		return runState{}, err
 	}
-	return runState{target: target.String(), host: target.Hostname(), tried: make(map[Provider]bool)}, nil
+	return runState{target: target.String(), host: target.Hostname(), tried: make(map[Provider]bool), maxCharacters: options.MaxCharacters}, nil
 }
 
 func needsBrowserResult(state runState) Result {
@@ -311,13 +323,16 @@ func parseURL(input string) (*url.URL, error) {
 	return parsed, nil
 }
 
-func bounded(content string) string {
+func bounded(content string, limit int) string {
 	content = strings.TrimSpace(content)
-	runes := []rune(content)
-	if len(runes) <= maximumContentCharacters {
+	if limit == 0 {
 		return content
 	}
-	return string(runes[:maximumContentCharacters]) + "\n\n[truncated]"
+	runes := []rune(content)
+	if len(runes) <= limit {
+		return content
+	}
+	return string(runes[:limit]) + "\n\n[truncated]"
 }
 
 func concise(err error) string {

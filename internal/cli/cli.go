@@ -168,15 +168,16 @@ func capSolver(configuration Config) (fetch.Fetcher, browser.Tasks, error) {
 	return client, api, nil
 }
 
-func defineExtractFlags(flags *flag.FlagSet) *bool {
+func defineExtractFlags(flags *flag.FlagSet) (*bool, *int) {
 	jsonOutput := flags.Bool("json", false, "print the complete JSON result")
 	flags.BoolVar(jsonOutput, "j", false, "print the complete JSON result")
-	return jsonOutput
+	maxChars := flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)")
+	return jsonOutput, maxChars
 }
 
 func (a *application) extract(configuration Config, args []string, stdout io.Writer, stderr io.Writer) error {
 	flags := newFlagSet("", stderr)
-	jsonOutput := defineExtractFlags(flags)
+	jsonOutput, maxChars := defineExtractFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			writeRootHelp(stdout)
@@ -190,7 +191,7 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	result, err := a.extractor.Extract(ctx, flags.Arg(0))
+	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *maxChars})
 	if err != nil {
 		return err
 	}
