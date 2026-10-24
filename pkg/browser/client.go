@@ -201,6 +201,9 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 		request.Capture = &captureRequest{WaitMS: capture.WaitMS, MaxRequests: fetch.MaxCaptureRequests, MaxBodyBytes: fetch.MaxCaptureBodyBytes, MaxTotalBytes: fetch.MaxCaptureTotalBytes}
 		request.Profile = capture.Profile
 	}
+	if steps := fetch.ScrollFrom(ctx); steps > 0 {
+		request.Scroll = &scrollRequest{MaxSteps: steps}
+	}
 	host := hostname(targetURL)
 	preferred := 0
 	switch {
@@ -440,6 +443,7 @@ type renderRequest struct {
 	BlockResources  bool            `json:"block_resources,omitempty"`
 	Capture         *captureRequest `json:"capture,omitempty"`
 	Explore         *exploreRequest `json:"explore,omitempty"`
+	Scroll          *scrollRequest  `json:"scroll,omitempty"`
 	Profile         string          `json:"profile,omitempty"`
 	Identity        string          `json:"identity,omitempty"`
 }
@@ -453,6 +457,10 @@ type captureRequest struct {
 
 type exploreRequest struct {
 	MaxClicks int `json:"max_clicks"`
+}
+
+type scrollRequest struct {
+	MaxSteps int `json:"max_steps"`
 }
 
 type renderResponse struct {

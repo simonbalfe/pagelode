@@ -96,6 +96,7 @@ Errors always look like `{"error":{"code","message"}}`.
 | `wait_for` | none | `{selector, timeout_ms}`; `timeout_ms` 100 to 30,000, default 10,000. After settling, waits for an attached element; a timeout does not fail the render |
 | `capture` | none | `{wait_ms, max_requests, max_body_bytes, max_total_bytes}` adds captured network traffic. `wait_ms` replaces `settle_ms` as the longest quiet wait. Limits: requests 1–200 (default 200), bytes per body 1–262,144 (default 262,144), total body bytes 1–2,097,152 (default 2,097,152) |
 | `explore` | none | `{max_clicks}` (0 to 50, default 10) scrolls the page and clicks safe controls after the load; see [Exploring a page](#exploring-a-page) |
+| `scroll` | none | `{max_steps, step_wait_ms}` scrolls the page after the load and settle so lazily loaded sections appear in `html`. `max_steps` 1 to 50 (default 12); `step_wait_ms` 100 to 5,000 (default 500). Scrolling stops when `scrollHeight` stops growing at the bottom, 2 s before `timeout_ms`, or when a challenge remains. Unlike `explore`, it never clicks |
 | `profile` | none | Render inside a saved login profile |
 | `identity` | derived | Which warm browser identity to use (see below) |
 

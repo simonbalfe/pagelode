@@ -38,6 +38,7 @@ Loads one page through the waterfall and prints clean Markdown. `pagelode <URL>`
 | `--json`, `-j` | off | Print the complete result: content, title, links, provider, and every loader attempt |
 | `--max-chars` | 12000 | Maximum Markdown characters returned; longer content is cut and ends with `[truncated]`. `0` returns the whole page. Negative values are rejected. `extract batch` always uses the default |
 | `--mode` | `auto` | `auto` returns the main article when it dominates the page and otherwise the whole cleaned page; `article` always returns only the main article; `full` always returns the whole cleaned page. Unknown values are rejected |
+| `--scroll` | `0` | Scroll the page up to this many screens (0 to 50) in the browser so lazily loaded sections appear. `0` leaves the page unscrolled. It only affects pages rendered in the browser |
 
 ### `pagelode extract batch`
 

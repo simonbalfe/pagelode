@@ -433,3 +433,23 @@ func TestNodeSlotsBoundConcurrentRenders(t *testing.T) {
 		t.Errorf("peak concurrent renders on one node = %d, want %d", got, want)
 	}
 }
+
+func TestFetchSendsScrollOnlyWhenRequested(t *testing.T) {
+	server, requests := fakeService(t, http.StatusOK, `{"status_code":200}`)
+	client := newClient(t, server.URL, "", "")
+
+	if _, err := client.Fetch(context.Background(), "https://example.org/", fetch.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := (<-requests).body["scroll"]; has {
+		t.Error("scroll present on a request that did not ask for it")
+	}
+
+	if _, err := client.Fetch(fetch.WithScroll(context.Background(), 7), "https://example.org/", fetch.Session{}); err != nil {
+		t.Fatal(err)
+	}
+	scroll, ok := (<-requests).body["scroll"].(map[string]any)
+	if !ok || scroll["max_steps"] != float64(7) {
+		t.Errorf("scroll = %v, want max_steps 7", scroll)
+	}
+}

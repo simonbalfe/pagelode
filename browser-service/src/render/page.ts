@@ -6,9 +6,11 @@ import { challengeHinted, remainingChallenge, settleChallenge } from "./challeng
 import { settleDataDome } from "./datadome.ts";
 import { explorePage } from "./explore.ts";
 import { portableCookies, replayHeaders } from "./replay.ts";
+import { scrollToLoad } from "./scroll.ts";
 import type { RenderRequest, RenderResult } from "./schema.ts";
 
 const blockedResourceTypes: Record<string, true> = { image: true, media: true, font: true };
+const scrollDeadlineReserveMs = 2_000;
 
 export type RenderEnvironment = {
   readonly signal: AbortSignal;
@@ -53,6 +55,10 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
     const waitForMatched = input.wait_for === undefined ? undefined : await waitForSelector(page, input.wait_for);
     await activity.quiet(input.capture?.wait_ms ?? input.settle_ms);
     const challenge = hinted ? await remainingChallenge(page, documentHeaders) : undefined;
+    if (input.scroll !== undefined && challenge === undefined) {
+      await scrollToLoad(page, input.scroll, () => Date.now() < deadline - scrollDeadlineReserveMs);
+      await activity.quiet(input.scroll.step_wait_ms);
+    }
     exploring = true;
     const exploredURLs = input.explore === undefined ? undefined : challenge === undefined ? await explorePage(page, input.explore, { deadline, quiet: (maxMs) => activity.quiet(maxMs), log }) : [];
     return {

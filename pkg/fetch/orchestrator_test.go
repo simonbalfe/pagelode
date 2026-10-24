@@ -291,3 +291,49 @@ func TestExtractRejectsUnknownModes(t *testing.T) {
 		t.Fatal("Extract() accepted an unknown mode")
 	}
 }
+
+type scrollRecorder struct {
+	document Document
+	scrolls  []int
+}
+
+func (s *scrollRecorder) Fetch(ctx context.Context, _ string, _ Session) (Document, error) {
+	s.scrolls = append(s.scrolls, ScrollFrom(ctx))
+	return s.document, nil
+}
+
+func TestScrollReachesTheLoadersThatAskedForIt(t *testing.T) {
+	t.Parallel()
+	httpFetcher := &scrollRecorder{document: thinDocument(3)}
+	browserFetcher := &scrollRecorder{document: usableDocument(ProviderPatchright)}
+
+	options := DefaultOptions()
+	options.Scroll = 9
+	if _, err := testService(httpFetcher, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", options); err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if len(browserFetcher.scrolls) != 1 || browserFetcher.scrolls[0] != 9 {
+		t.Fatalf("browser scroll = %v, want [9]", browserFetcher.scrolls)
+	}
+
+	browserFetcher.scrolls = nil
+	if _, err := testService(&scrollRecorder{document: thinDocument(3)}, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", DefaultOptions()); err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if len(browserFetcher.scrolls) != 1 || browserFetcher.scrolls[0] != 0 {
+		t.Fatalf("default browser scroll = %v, want [0]", browserFetcher.scrolls)
+	}
+}
+
+func TestExtractRejectsScrollOutsideTheSupportedRange(t *testing.T) {
+	t.Parallel()
+	service := testService(&stubFetcher{document: usableDocument(ProviderTLS)}, nil, nil, nil)
+	for _, steps := range []int{-1, MaximumScrollSteps + 1} {
+		if _, err := service.Extract(context.Background(), "https://example.com", Options{Scroll: steps}); err == nil {
+			t.Errorf("Extract() accepted scroll %d", steps)
+		}
+	}
+	if _, err := service.Extract(context.Background(), "https://example.com", Options{Scroll: MaximumScrollSteps}); err != nil {
+		t.Errorf("Extract() rejected scroll %d: %v", MaximumScrollSteps, err)
+	}
+}

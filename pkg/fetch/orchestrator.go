@@ -11,13 +11,29 @@ import (
 
 const (
 	DefaultMaxCharacters  = 12_000
+	MaximumScrollSteps    = 50
 	thinContentCharacters = 500
 	thinContentScripts    = 3
 )
 
+type scrollKey struct{}
+
+func WithScroll(ctx context.Context, steps int) context.Context {
+	if steps <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, scrollKey{}, steps)
+}
+
+func ScrollFrom(ctx context.Context) int {
+	steps, _ := ctx.Value(scrollKey{}).(int)
+	return steps
+}
+
 type Options struct {
 	MaxCharacters int
 	Mode          Mode
+	Scroll        int
 }
 
 func DefaultOptions() Options {
@@ -202,7 +218,7 @@ func settledFailure(state runState, document Document, outcome string) Result {
 func (s *Service) attempt(ctx context.Context, state *runState, provider Provider, fetcher Fetcher, session Session) (Document, Verdict, bool) {
 	state.tried[provider] = true
 	started := time.Now()
-	document, err := fetcher.Fetch(ctx, state.target, session)
+	document, err := fetcher.Fetch(WithScroll(ctx, state.scroll), state.target, session)
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
 		state.attempts = append(state.attempts, Attempt{Provider: provider, Outcome: "error", DurationMS: duration, Detail: concise(err)})
@@ -288,11 +304,15 @@ type runState struct {
 	maxCharacters   int
 	mode            Mode
 	thin            *thinContent
+	scroll          int
 }
 
 func newRunState(input string, options Options) (runState, error) {
 	if options.MaxCharacters < 0 {
 		return runState{}, errors.New("extract: max characters must not be negative")
+	}
+	if options.Scroll < 0 || options.Scroll > MaximumScrollSteps {
+		return runState{}, fmt.Errorf("extract: scroll must be between 0 and %d", MaximumScrollSteps)
 	}
 	mode, err := ParseMode(string(options.Mode))
 	if err != nil {
@@ -302,7 +322,7 @@ func newRunState(input string, options Options) (runState, error) {
 	if err != nil {
 		return runState{}, err
 	}
-	return runState{target: target.String(), host: target.Hostname(), tried: make(map[Provider]bool), maxCharacters: options.MaxCharacters, mode: mode}, nil
+	return runState{target: target.String(), host: target.Hostname(), tried: make(map[Provider]bool), maxCharacters: options.MaxCharacters, mode: mode, scroll: options.Scroll}, nil
 }
 
 func needsBrowserResult(state runState) Result {

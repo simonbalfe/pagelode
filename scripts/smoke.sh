@@ -28,6 +28,10 @@ trap cleanup EXIT INT TERM
 
 printf '%s\n' '<!doctype html><html><head><title>PageLode fixture</title></head><body><main><h1>PageLode fixture</h1><p>This local document verifies that retrieval, classification, extraction, and provider routing all cross the expected service boundaries successfully.</p></main></body></html>' > "$work_dir/index.html"
 printf '%s\n' '<!doctype html><html><head><title>PageLode shell</title></head><body><div id="app"></div><script>const app = document.querySelector("#app"); const heading = document.createElement("h1"); heading.textContent = "Rendered by the browser service"; app.appendChild(heading); const copy = document.createElement("p"); copy.textContent = "This content only exists after JavaScript executes, proving that PageLode escalated an application shell into the browser service."; app.appendChild(copy);</script></body></html>' > "$work_dir/shell.html"
+: > "$work_dir/lazy-1.js"
+: > "$work_dir/lazy-2.js"
+: > "$work_dir/lazy-3.js"
+printf '%s\n' '<!doctype html><html><head><title>PageLode lazy</title></head><body><h1>Lazy loading fixture</h1><section class="lazy" data-n="1" style="min-height:900px"></section><section class="lazy" data-n="2" style="min-height:900px"></section><section class="lazy" data-n="3" style="min-height:900px"></section><section class="lazy" data-n="4" style="min-height:900px"></section><script src="lazy-1.js"></script><script src="lazy-2.js"></script><script src="lazy-3.js"></script><script>const observer = new IntersectionObserver((entries) => { for (const entry of entries) { if (!entry.isIntersecting || entry.target.dataset.done) continue; entry.target.dataset.done = "1"; const n = entry.target.dataset.n; entry.target.innerHTML = "<h2>Section " + n + " heading</h2><p>Lazy section " + n + " arrived after scrolling into view.</p>"; } }); document.querySelectorAll(".lazy").forEach((section) => observer.observe(section));</script></body></html>' > "$work_dir/lazy.html"
 printf '%s\n' '{"items":[{"id":1,"price":125000}],"nextCursor":"smoke-secret"}' > "$work_dir/data.json"
 printf '%s\n' '<html><head><title>Discovery fixture</title></head><body><h1>Listings</h1><script>fetch("/data.json?token=smoke-secret", {headers:{Authorization:"Bearer smoke-secret"}});</script></body></html>' > "$work_dir/discover.html"
 python3 -m http.server "$fixture_port" --bind 127.0.0.1 --directory "$work_dir" >"$work_dir/fixture.log" 2>&1 &
@@ -83,6 +87,14 @@ printf '%s' "$shell_result" | grep -q 'Rendered by the browser service'
 printf '%s' "$patchright_result" | grep -q '"provider":"patchright"'
 printf '%s' "$patchright_result" | grep -q '"outcome":"ok"'
 
+lazy_plain="$(curl -fsS "http://127.0.0.1:$api_port/extract" -H 'content-type: application/json' -d "{\"url\":\"http://127.0.0.1:$fixture_port/lazy.html\"}")"
+lazy_scrolled="$(curl -fsS "http://127.0.0.1:$api_port/extract" -H 'content-type: application/json' -d "{\"url\":\"http://127.0.0.1:$fixture_port/lazy.html\",\"scroll\":10}")"
+printf '%s' "$lazy_plain" | grep -q 'Section 1 heading'
+if printf '%s' "$lazy_plain" | grep -q 'Section 4 heading'; then
+  echo 'lazy sections loaded without scrolling' >&2
+  exit 1
+fi
+printf '%s' "$lazy_scrolled" | grep -q 'Section 4 heading'
 "$work_dir/pagelode" --json "http://127.0.0.1:$fixture_port/shell.html" > "$work_dir/remembered.json"
 grep -q '"provider": "patchright"' "$work_dir/remembered.json"
 if grep -q '"provider": "tls"' "$work_dir/remembered.json"; then

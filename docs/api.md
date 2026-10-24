@@ -20,11 +20,13 @@ The `/extract` response contains:
 
 `mode` is `auto` (default), `article`, or `full`; see [content extraction](architecture.md#content-extraction). An unknown value returns `400`.
 
+`scroll` is the number of screens (0 to 50, default 0) the browser scrolls before extraction so lazily loaded sections appear. It only affects pages rendered in the browser. A value outside the range returns `400`.
+
 The API serves the same operations as the CLI:
 
 | Endpoint | CLI equivalent | Body |
 |---|---|---|
-| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode"}` |
+| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll"}` |
 | `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore"}` |
 | `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |
 | `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render"}` |

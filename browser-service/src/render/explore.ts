@@ -1,10 +1,10 @@
 import type { Page } from "patchright";
 import type { Log } from "../shared/log.ts";
+import { scrollToLoad } from "./scroll.ts";
 import type { ExploreOptions } from "./schema.ts";
 
 const maxScrollSteps = 20;
 const scrollWaitMs = 250;
-const scrollStepFraction = 0.9;
 const maxExploredURLs = 200;
 const maxMoreLabelLength = 60;
 const clickSettleMs = 1_000;
@@ -63,7 +63,7 @@ export async function explorePage(page: Page, options: ExploreOptions, environme
   const budgetLeft = (): boolean => Date.now() < deadline - deadlineReserveMs;
   page.on("popup", closePopup);
   try {
-    await scrollToLoad(page, budgetLeft);
+    await scrollToLoad(page, { max_steps: maxScrollSteps, step_wait_ms: scrollWaitMs }, budgetLeft);
     let clicks = 0;
     for (let attempts = 0; clicks < options.max_clicks && attempts < maxPickAttempts && budgetLeft(); attempts += 1) {
       const pick = await pickTarget(page, clicked);
@@ -89,23 +89,6 @@ export async function explorePage(page: Page, options: ExploreOptions, environme
     page.off("popup", closePopup);
   }
   return [...explored];
-}
-
-async function scrollToLoad(page: Page, budgetLeft: () => boolean): Promise<void> {
-  for (let step = 0; step < maxScrollSteps && budgetLeft(); step += 1) {
-    const before = await page.evaluate((fraction) => {
-      const height = document.documentElement.scrollHeight;
-      window.scrollBy(0, Math.round(window.innerHeight * fraction));
-      return height;
-    }, scrollStepFraction).catch(() => undefined);
-    if (before === undefined) return;
-    await Bun.sleep(scrollWaitMs);
-    const after = await page.evaluate(() => ({
-      height: document.documentElement.scrollHeight,
-      atBottom: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2,
-    })).catch(() => undefined);
-    if (after === undefined || (after.height <= before && after.atBottom)) return;
-  }
 }
 
 async function pickTarget(page: Page, clicked: Record<string, number>): Promise<Pick | null | undefined> {

@@ -168,17 +168,27 @@ func capSolver(configuration Config) (fetch.Fetcher, browser.Tasks, error) {
 	return client, api, nil
 }
 
-func defineExtractFlags(flags *flag.FlagSet) (*bool, *int, *string) {
-	jsonOutput := flags.Bool("json", false, "print the complete JSON result")
-	flags.BoolVar(jsonOutput, "j", false, "print the complete JSON result")
-	maxChars := flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)")
-	mode := flags.String("mode", string(fetch.ModeAuto), "content to keep: auto, article (main article only), or full (whole page)")
-	return jsonOutput, maxChars, mode
+type extractFlags struct {
+	json     *bool
+	maxChars *int
+	mode     *string
+	scroll   *int
+}
+
+func defineExtractFlags(flags *flag.FlagSet) extractFlags {
+	defined := extractFlags{
+		json:     flags.Bool("json", false, "print the complete JSON result"),
+		maxChars: flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
+		mode:     flags.String("mode", string(fetch.ModeAuto), "content to keep: auto, article (main article only), or full (whole page)"),
+		scroll:   flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
+	}
+	flags.BoolVar(defined.json, "j", false, "print the complete JSON result")
+	return defined
 }
 
 func (a *application) extract(configuration Config, args []string, stdout io.Writer, stderr io.Writer) error {
 	flags := newFlagSet("", stderr)
-	jsonOutput, maxChars, mode := defineExtractFlags(flags)
+	defined := defineExtractFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			writeRootHelp(stdout)
@@ -192,11 +202,11 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *maxChars, Mode: fetch.Mode(*mode)})
+	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll})
 	if err != nil {
 		return err
 	}
-	if *jsonOutput {
+	if *defined.json {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(result); err != nil {

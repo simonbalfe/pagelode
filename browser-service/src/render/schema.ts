@@ -22,6 +22,11 @@ const exploreSchema = z.object({
   max_clicks: z.number().int().min(0).max(50).default(10),
 });
 
+const scrollSchema = z.object({
+  max_steps: z.number().int().min(1).max(50).default(12),
+  step_wait_ms: z.number().int().min(100).max(5_000).default(500),
+});
+
 export const renderRequestSchema = z.object({
   url: httpUrlSchema,
   timeout_ms: z.number().int().min(1_000).max(120_000).default(45_000),
@@ -34,6 +39,7 @@ export const renderRequestSchema = z.object({
   solve_captcha: z.boolean().default(true),
   capture: captureSchema.optional(),
   explore: exploreSchema.optional(),
+  scroll: scrollSchema.optional(),
   block_resources: z.boolean().default(false),
   profile: optionalField(profileNameSchema),
   identity: optionalField(identityKeySchema),
@@ -44,6 +50,8 @@ export type RenderRequest = z.infer<typeof renderRequestSchema>;
 export type CaptureLimits = z.infer<typeof captureSchema>;
 
 export type ExploreOptions = z.infer<typeof exploreSchema>;
+
+export type ScrollOptions = z.infer<typeof scrollSchema>;
 
 export type Exchange = {
   id: string;
