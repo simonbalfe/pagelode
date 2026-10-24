@@ -63,7 +63,7 @@ export async function explorePage(page: Page, options: ExploreOptions, environme
   const budgetLeft = (): boolean => Date.now() < deadline - deadlineReserveMs;
   page.on("popup", closePopup);
   try {
-    await scrollToLoad(page, { max_steps: maxScrollSteps, step_wait_ms: scrollWaitMs }, budgetLeft);
+    await scrollToLoad(page, { max_steps: maxScrollSteps, step_wait_ms: scrollWaitMs }, budgetLeft, log);
     let clicks = 0;
     for (let attempts = 0; clicks < options.max_clicks && attempts < maxPickAttempts && budgetLeft(); attempts += 1) {
       const pick = await pickTarget(page, clicked);

@@ -56,7 +56,7 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
     await activity.quiet(input.capture?.wait_ms ?? input.settle_ms);
     const challenge = hinted ? await remainingChallenge(page, documentHeaders) : undefined;
     if (input.scroll !== undefined && challenge === undefined) {
-      await scrollToLoad(page, input.scroll, () => Date.now() < deadline - scrollDeadlineReserveMs);
+      await scrollToLoad(page, input.scroll, () => Date.now() < deadline - scrollDeadlineReserveMs, log);
       await activity.quiet(input.scroll.step_wait_ms);
     }
     exploring = true;
