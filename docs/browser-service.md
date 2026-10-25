@@ -457,6 +457,12 @@ No cookie expired: `__Secure-ENID` is issued for about 395 days and `AEC` and `S
 
 **Bulk minting through Evomi mobile proxies** (`PAGELODE_PROXY_URL` with a GB `hardsession-{session}` placeholder, so each cookie gets its own mobile IP; `--workers 12`, first 370 attempts of a fill to 1000): 160 cookies minted at about 31 per minute, 43% of attempts. Of the failures, 140 were `/sorry` (HTTP 429) on mobile IPs Google had already flagged, 66 were Evomi tunnel failures (`ERR_TUNNEL_CONNECTION_FAILED`), and 4 timed out. Replays through a minted cookie's own proxy session returned results and AI Overviews. How long a mobile `hardsession` keeps its IP, and so how long such a cookie stays usable, is not measured.
 
+**Replaying the Evomi pool**: each of 439 cookies replayed once, 100 at a time, through its own minted proxy session and headers: 339 results pages (77%), 60 `/sorry`, 40 proxy errors, no JavaScript walls, 12.6 replays per second, p50 1.5 s and p95 7.0 s. A follow-up request through every session to Google's `generate_204` succeeded for 435 of 439, so the errors were transient, and the 345 sessions that answered an IP check shared 258 exit IPs, so several cookies can sit behind one flagged mobile IP.
+
+**Traffic**: a results page is about 806 KB of HTML and 245 KB gzip-compressed on the wire; the web-only page (`udm=14`) is 479 KB and 162 KB. Minting through Evomi mobile used about 1.2 MB per minted cookie including failed attempts, read from the account balance over 3 minutes. Evomi's balance lags by more than 20 seconds, so short balance readings are unreliable.
+
+**Residential and pre-checks**: 30 of 31 mints through Evomi core residential (GB) got `/sorry`. A plain no-cookie request through 30 fresh mobile sessions got `/sorry` on only 3, against about 40% for browser mints, so a plain request does not predict which IPs Google will refuse the browser.
+
 ## Known gaps
 
 | Site or area | Cause | Status or planned fix |
