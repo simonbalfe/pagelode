@@ -427,6 +427,37 @@ One laptop-sized container, `BROWSER_SERVICE_CONCURRENCY=10`, Evomi mobile IPs i
 - The block at about 40 searches is either a per-session count or a time window; this run cannot tell them apart because every cookie used the same pace.
 - At 188 KB per search, 300 searches/s is about 4.9 TB of proxy traffic per day, which makes bandwidth the main cost at Serper-like volume ([Serper](https://serper.dev/) sells 50–300 queries per second at $1.00–$0.30 per 1,000).
 
+### Google: AI Overviews
+
+Measured on 25 October 2026 on a laptop without a PageLode proxy, harvesting and replaying from the same IP.
+
+- **No separate endpoint.** `pagelode map endpoints` on an informational search found one data request, `ogads-pa.clients6.google.com/…/GetAsyncData` (account widget data). The AI Overview arrives in the `/search` HTML document; the only related traffic is `gen_204` telemetry with an `aio` parameter.
+- **"Show more" fetches nothing.** Clicking `[aria-label="Show more AI Overview"]` over CDP sent only a `play.google.com/log` ping and did not change the page text; the full overview is already in the document.
+- **Replay returns it.** A tls-client GET of `/search` (`Chrome_152`, the render's `replay.headers` and cookies) returned 0.9–1 MB pages whose AI Overview text matched the browser's character for character, including for queries the browser never ran. The same request without cookies got the JavaScript wall.
+- **Locating it.** The overview sits in the `[data-scope-id="turn"]` ancestor of the `[role="heading"]` whose text is `AI Overview`. Google's class names are generated; do not select on them.
+
+`go run ./scripts/google aio` harvests one search through the browser service on a fresh identity, replays a second query over tls-client with the harvested cookies, prints both overviews, deletes the identity, and exits non-zero when either page has no AI Overview. `-harvest` and `-replay` set the queries; `PAGELODE_BROWSER_URL` and `PAGELODE_BROWSER_TOKEN` select the service. It sends no proxy, so it measures replay from the machine's own IP.
+
+### Google: minting a cookie pool
+
+`go run ./scripts/google mint [-count 10] [-concurrency 2] [-database URL]` mints one clearance per fresh identity: a browser search, a check that the page is a results page with a `__Secure-ENID` cookie, one verification replay of a different query over tls-client, then a row in `pagelode.google_cookies` (created on first use) in `PAGELODE_DATABASE_URL`. A row holds the exit IP, harvest query, user agent, the render's `replay.headers`, every cookie, the `__Secure-ENID` length, and the replay count, last replay status and time, and `blocked_at` for later replay runs. Rows are private session data.
+
+First run, same machine and exit as above, headed Chrome, 2 at a time: 10 of 10 minted in 46 s (13 per minute), 2.4–10.5 s each with one 29 s outlier; `__Secure-ENID` 368–372 characters; every verification replay returned results. No `/sorry` was served.
+
+`go run ./scripts/google replay [-per-cookie 40] [-interval 3s] [-from-id N] [-to-id N] [-database URL]` replays every unblocked cookie below `-per-cookie` at once, one search every `-interval` per cookie, each search a different query. A search that is not a results page sets `blocked_at` and stops that cookie; every search updates `replays`, `last_replay_status`, and `last_replay_at`. The summary prints searches, results, AI Overviews, and for each blocked cookie the replay number and its age since minting.
+
+First replay run on those 10 cookies, same exit, all 400 replays sent (cookies 1–5 every 3 s, 6–10 every 15 s at the same time, then a 3 s resume for the four cookies stopped by timeouts):
+
+| Measure | Result |
+|---|---|
+| Replays | 400 of 400 sent; 395 results pages, 5 JavaScript walls (`Google Search` title) |
+| Cookies blocked | 5 of 10, every one on its 40th replay (41st search counting the browser's); the other 5 passed their 40th |
+| Pace | 3 s and 15 s both reached 40: blocks came 6.5 to 16.4 minutes after minting, and cookie 10 lasted 13.7 minutes at 15 s without a block, so the limit tracks searches per cookie, not a time window |
+| Timeouts | 4 cookies hit tls-client's 30 s timeout once mid-run (after 6, 24, 31, and 31 replays) and worked again on resume |
+| AI Overviews | 340 of the 385 results pages measured in the summaries |
+
+No cookie expired: `__Secure-ENID` is issued for about 395 days and `AEC` and `SEARCH_SAMESITE` for 180 days, so the block, not expiry, ends a cookie's use.
+
 ## Known gaps
 
 | Site or area | Cause | Status or planned fix |
