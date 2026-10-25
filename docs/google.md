@@ -82,6 +82,61 @@ Measured with Evomi mobile proxies; [details](browser-service.md#google-cookie-p
 
 Residential IPs did not work: 30 of 31 mints through Evomi core residential got `/sorry`. How long a cookie keeps working before its proxy IP rotates away has not been measured.
 
+## 8. Without a browser
+
+Findings only; PageLode does not use either route yet.
+
+### Basic page for old phones: no token needed
+
+Google sends a no-JavaScript results page to old feature phones, with no wall and no cookie upgrade. One plain HTTP request with a Nokia user agent gets results:
+
+```http
+GET /search?q=how+do+tides+work&sca_esv=1&hl=en&ie=utf8&oe=utf8
+User-Agent: Nokia6230i/2.0 (03.80) Profile/MIDP-2.0 Configuration/CLDC-1.1
+Accept: */*
+Cookie: CONSENT=YES+
+```
+
+Measured through fresh Evomi mobile IPs, one request each, no cookie from Google:
+
+| Client | User agent | Result |
+|---|---|---|
+| `curl` | one of the first three below, picked at random per request | 6 of 10 got results, 4 got `/sorry` |
+| tls-client, Chrome 103 profile | `Nokia6230i` | 10 of 10 got results |
+| tls-client, Chrome 152 profile | `Nokia6230i` | 9 of 10 got results, 1 got `/sorry` |
+| `curl --compressed` | `Nokia6230i` | 5 of 5 got results |
+
+The user agents, all from SearXNG's `nokia_useragents` list. Only `Nokia6230i` was tested on its own; the last three were not tested at all:
+
+```text
+Nokia6230i/2.0 (03.80) Profile/MIDP-2.0 Configuration/CLDC-1.1
+Nokia7610/2.0 (5.0509.0) SymbianOS/7.0s Series60/2.1 Profile/MIDP-2.0 Configuration/CLDC-1.0
+NokiaN72/2.0617.1.0.3 Series60/2.8 Profile/MIDP-2.0 Configuration/CLDC-1.1
+Nokia7610/2.0 (7.0642.0) SymbianOS/7.0s Series60/2.1 Profile/MIDP-2.0 Configuration/CLDC-1.0
+Nokia6230/2.0 (05.50) Profile/MIDP-2.0 Configuration/CLDC-1.1
+Nokia6280/2.0 (03.60) Profile/MIDP-2.0 Configuration/CLDC-1.1
+```
+
+- Each result is a `div.zMzFAb` with title `a.fuLhoc span.CVA68e`, snippet `div.taTFJ span.FrIlee`, and a link `/url?q=<real url>&…`, so no goto resolution is needed.
+- A page is 22–37 KB decompressed but 4.5–7.4 KB on the wire with gzip, plus about 1.3 KB of response headers, against 162–245 KB for the replayed page. With a new connection per search, an estimated $0.02–0.04 per 1,000 successful searches at $2.20/GB; the TLS handshake share is not measured.
+- There is no AI Overview, so `--ai-overview` still needs minted cookies.
+- IP limits still apply: an IP Google has flagged gets `/sorry` here too.
+- The `CONSENT=YES+` cookie is copied from SearXNG; whether it is needed was not tested.
+- SearXNG's engine ([`searx/engines/google.py`](https://github.com/searxng/searxng/blob/master/searx/engines/google.py), [discussion](https://github.com/searxng/searxng/issues/6359)) requests `/wml/search` instead. That endpoint answered 403 to all 20 requests, with both Chrome and Android TLS profiles.
+- Google has closed user-agent loopholes like this before, so it may stop working without notice.
+
+### Generating the cookie in a JavaScript runtime: rejected
+
+The wall runs a BotGuard virtual machine ("SearchGuard") that writes an `SG_SS` cookie, then reloads the URL with `&sei=<id>`; that request upgrades `__Secure-ENID`. Running the wall's scripts in goja with stub `window`, `document` and `navigator` objects produced an `SG_SS` of the right shape and length (1,069–1,272 characters) in 70–250 ms, but the follow-up request got `/sorry`, while real browsers on the same proxy pool got results.
+
+Others report the same: an `SG_SS` generated in Node is rejected with a 429 that also flags the IP for a while ([searxng#5286](https://github.com/searxng/searxng/issues/5286)). The same thread reports that the token encodes a slice of a JavaScript error stack trace, so a runtime would likely need Chrome's exact `Error.stack` format as well as every browser property the VM reads.
+
+| Source | What it covers |
+|---|---|
+| [Sec-CH-Lemon/google-search-guard-vm-reversing](https://github.com/Sec-CH-Lemon/google-search-guard-vm-reversing) | The browser properties the VM reads, its opcodes, and the `SG_SS` fields; analysis only, not a solver |
+| [RayenMlayeh/gsearch, F-0002](https://github.com/RayenMlayeh/gsearch/blob/main/docs/findings/F-0002-serp-js-gate-sg-ss.md) | The wall, the `SG_SS` cookie format, and where Google decides to block |
+| [LuanRT/BgUtils](https://github.com/LuanRT/BgUtils) | YouTube's BotGuard run in jsdom; YouTube accepts its tokens |
+
 ## Reference
 
 `--json` and the API return:
