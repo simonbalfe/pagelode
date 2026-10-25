@@ -4,12 +4,9 @@ import (
 	"context"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/simonbalfe/pagelode/pkg/fetch"
 )
-
-const resolveWorkers = 8
 
 var gotoLink = regexp.MustCompile(`https://www\.google\.com/goto\?[^\s)]+`)
 
@@ -37,29 +34,15 @@ func (s *Service) resolveLinks(ctx context.Context, search *Search, session fetc
 		return
 	}
 
-	plain := fetch.Session{UserAgent: session.UserAgent, ProxyURL: session.ProxyURL}
-	resolved := make(map[string]string, len(targets))
-	var mu sync.Mutex
-	var workers sync.WaitGroup
-	jobs := make(chan string)
-	for range min(resolveWorkers, len(targets)) {
-		workers.Go(func() {
-			for target := range jobs {
-				location, err := s.http.Location(ctx, target, plain)
-				if err != nil || strings.HasPrefix(location, origin+"goto?") {
-					continue
-				}
-				mu.Lock()
-				resolved[target] = location
-				mu.Unlock()
-			}
-		})
+	resolved, err := s.http.Locations(ctx, targets, fetch.Session{UserAgent: session.UserAgent, ProxyURL: session.ProxyURL})
+	if err != nil {
+		return
 	}
-	for _, target := range targets {
-		jobs <- target
+	for target, location := range resolved {
+		if strings.HasPrefix(location, origin+"goto?") {
+			delete(resolved, target)
+		}
 	}
-	close(jobs)
-	workers.Wait()
 
 	for index, result := range search.Results {
 		if location, ok := resolved[result.URL]; ok {

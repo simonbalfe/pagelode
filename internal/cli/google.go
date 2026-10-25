@@ -26,7 +26,7 @@ func defineGoogleFlags(flags *flag.FlagSet) googleFlags {
 		aiOverview: flags.Bool("ai-overview", false, "also return Google's AI Overview as Markdown with its sources"),
 		fillPool:   flags.Int("fill-pool", 0, "instead of searching, mint cookies in the browser until the pool holds this many usable ones (needs PAGELODE_DATABASE_URL)"),
 		workers:    flags.Int("workers", 4, "browser searches at once with --fill-pool"),
-		stopAfter:  flags.Int("stop-after-failures", 30, "with --fill-pool, stop after this many failed mints in a row (each failure waits 5s)"),
+		stopAfter:  flags.Int("stop-after-failures", 30, "with --fill-pool, stop after this many failed mints in a row (failures other than a rate-limited IP wait 5s)"),
 	}
 }
 
@@ -45,7 +45,7 @@ func (a *application) googleSearch(configuration Config, args []string, stdout, 
 			return errors.New("--fill-pool takes no query")
 		}
 		if *options.workers < 1 || *options.stopAfter < 1 {
-			return errors.New("--workers and --stop-after-blocks must be at least 1")
+			return errors.New("--workers and --stop-after-failures must be at least 1")
 		}
 		return a.fillGooglePool(configuration, poolFill{target: *options.fillPool, workers: *options.workers, stopAfter: *options.stopAfter}, stderr)
 	}

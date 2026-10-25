@@ -69,14 +69,17 @@ func (r *recorder) Fetch(context.Context, string, fetch.Session) (fetch.Document
 	return fetch.Document{StatusCode: 200, HTML: page, Session: r.session}, nil
 }
 
-func (r *recorder) Location(_ context.Context, target string, session fetch.Session) (string, error) {
+func (r *recorder) Locations(_ context.Context, targets []string, session fetch.Session) (map[string]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.locations = append(r.locations, session)
-	if location, ok := destinations[target]; ok {
-		return location, nil
+	resolved := make(map[string]string)
+	for _, target := range targets {
+		if location, ok := destinations[target]; ok {
+			resolved[target] = location
+		}
 	}
-	return "", errors.New("no redirect")
+	return resolved, nil
 }
 
 func minted(value string) fetch.Session {
@@ -112,10 +115,11 @@ func TestSearchReturnsOrganicResultsWithResolvedLinks(t *testing.T) {
 			t.Errorf("Results[%d] = %+v; want %+v", index, result.Results[index], want[index])
 		}
 	}
-	for _, session := range replay.locations {
-		if len(session.Cookies) != 0 || session.ProxyURL != "http://proxy.example:1000" {
-			t.Errorf("redirect lookup session = %+v; want the search's proxy without its Google cookies", session)
-		}
+	if len(replay.locations) != 1 {
+		t.Fatalf("redirect lookups = %d batches; want 1, so every goto link of a search shares one connection", len(replay.locations))
+	}
+	if session := replay.locations[0]; len(session.Cookies) != 0 || session.ProxyURL != "http://proxy.example:1000" {
+		t.Errorf("redirect lookup session = %+v; want the search's proxy without its Google cookies", session)
 	}
 }
 

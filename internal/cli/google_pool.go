@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/simonbalfe/pagelode/pkg/google"
 )
 
 var mintQueries = []string{
@@ -90,7 +92,7 @@ func (a *application) fillGooglePool(configuration Config, fill poolFill, stderr
 					fmt.Fprintf(stderr, "minted %d, failed %d, pool %d/%d, %.1f per minute\n", minted, failed, a.google.PoolSize(), fill.target, float64(minted)/time.Since(started).Minutes())
 				}
 				mu.Unlock()
-				if err != nil {
+				if err != nil && !errors.Is(err, google.ErrBlocked) {
 					select {
 					case <-ctx.Done():
 					case <-time.After(failureBackoff):

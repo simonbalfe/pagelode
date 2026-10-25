@@ -22,7 +22,7 @@ var (
 
 type Loader interface {
 	fetch.Fetcher
-	Location(ctx context.Context, targetURL string, session fetch.Session) (string, error)
+	Locations(ctx context.Context, targets []string, session fetch.Session) (map[string]string, error)
 }
 
 type Request struct {
@@ -63,7 +63,7 @@ func (s *Service) Search(ctx context.Context, request Request) (Search, error) {
 }
 
 func (s *Service) search(ctx context.Context, request Request) (Search, error) {
-	found, provider, session, err := s.load(ctx, SearchURL(request.Query))
+	found, provider, session, err := s.load(ctx, SearchURL(request.Query, request.AIOverview))
 	if err != nil {
 		return Search{}, err
 	}
@@ -119,7 +119,7 @@ func (s *Service) load(ctx context.Context, target string) (page, fetch.Provider
 }
 
 func (s *Service) Mint(ctx context.Context, query string) error {
-	_, _, minted, err := s.mint(ctx, SearchURL(query))
+	_, _, minted, err := s.mint(ctx, SearchURL(query, false))
 	if err == nil && !minted {
 		return fmt.Errorf("%w: browser search set no %s cookie", ErrBlocked, clearanceCookie)
 	}

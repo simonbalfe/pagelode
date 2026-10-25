@@ -38,8 +38,12 @@ type page struct {
 	overview *goquery.Selection
 }
 
-func SearchURL(query string) string {
-	return origin + "search?hl=en&q=" + url.QueryEscape(query)
+func SearchURL(query string, aiOverview bool) string {
+	address := origin + "search?hl=en&q=" + url.QueryEscape(query)
+	if !aiOverview {
+		address += "&udm=14"
+	}
+	return address
 }
 
 func readPage(document fetch.Document) (page, error) {

@@ -117,7 +117,7 @@ cookie when the pool is empty or every cookie it tried was blocked. Each cookie 
 to PAGELODE_GOOGLE_COOKIE_SEARCHES searches (default 40). With PAGELODE_DATABASE_URL the
 pool survives restarts. --fill-pool <n> mints cookies until the pool holds n usable ones
 instead of searching. Exits non-zero when Google returns no results.`,
-			usage: []string{"pagelode google [flags] <query>", "pagelode google --fill-pool <n> [--workers 4] [--stop-after-failures 10]"},
+			usage: []string{"pagelode google [flags] <query>", "pagelode google --fill-pool <n> [--workers 4] [--stop-after-failures 30]"},
 			examples: []string{
 				"pagelode google best coffee london",
 				"pagelode google --ai-overview why is the sky blue",

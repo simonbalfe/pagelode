@@ -12,7 +12,7 @@ pagelode map endpoints --har <capture.har> [<URL>]
 pagelode emails [--max-pages 20] [--max-emails 100] [--max-duration 30s] [--render auto] [--profile <name>] [--verbose] <URL>
 pagelode emails --input <file|-> [--database <postgres-url>] [--workers 32] [--max-pages 8] [--max-emails 50] [--max-duration 20s] [--render never]
 pagelode google [--ai-overview] [--json] <query>
-pagelode google --fill-pool <n> [--workers 4] [--stop-after-failures 10]
+pagelode google --fill-pool <n> [--workers 4] [--stop-after-failures 30]
 pagelode profile login <name> <URL>
 pagelode serve
 pagelode version
@@ -111,7 +111,7 @@ Prints Google's organic results for the query: position, title, destination URL,
 | `--json` | off | Print `query`, `results`, `aiOverview` (with `--ai-overview`), and `provider` (`replay` or `patchright`) |
 | `--fill-pool` | `0` | Instead of searching, mint cookies in the browser until the pool holds this many usable ones. Needs `PAGELODE_DATABASE_URL`; takes no query |
 | `--workers` | `4` | Browser searches at once with `--fill-pool` |
-| `--stop-after-failures` | `10` | With `--fill-pool`, stop after this many failed mints in a row; each failure waits 5 s first |
+| `--stop-after-failures` | `30` | With `--fill-pool`, stop after this many failed mints in a row; failures other than a rate-limited IP wait 5 s first |
 
 Searches replay a pooled Google cookie and use the browser service only to mint one; see [Google search](google.md). `--fill-pool` stocks the pool ahead of time, so later searches never wait for the browser; progress goes to standard error and Ctrl-C stops it.
 

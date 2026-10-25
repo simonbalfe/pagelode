@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	http "github.com/bogdanfinn/fhttp"
@@ -17,8 +18,9 @@ import (
 )
 
 const (
-	maxResponseBytes = 12 << 20
-	userAgent        = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+	maxResponseBytes       = 12 << 20
+	maxConcurrentLocations = 8
+	userAgent              = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 )
 
 type HTTPClient struct {
@@ -142,25 +144,57 @@ func responseHeaders(header http.Header) map[string]string {
 	return headers
 }
 
-func (c *HTTPClient) Location(ctx context.Context, targetURL string, session Session) (string, error) {
-	target, err := url.Parse(targetURL)
-	if err != nil {
-		return "", fmt.Errorf("http location: parse target URL: %w", err)
+func (c *HTTPClient) Locations(ctx context.Context, targets []string, session Session) (map[string]string, error) {
+	resolved := make(map[string]string, len(targets))
+	if len(targets) == 0 {
+		return resolved, nil
 	}
-	client, err := c.client(target, session, tlsclient.WithNotFollowRedirects())
+	first, err := url.Parse(targets[0])
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("http location: parse target URL: %w", err)
+	}
+	client, err := c.client(first, session, tlsclient.WithNotFollowRedirects())
+	if err != nil {
+		return nil, err
 	}
 	defer client.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return "", fmt.Errorf("http location: create request: %w", err)
-	}
 	effectiveUserAgent := userAgent
 	if session.UserAgent != "" {
 		effectiveUserAgent = session.UserAgent
 	}
-	request.Header = requestHeaders(effectiveUserAgent, session)
+	headers := requestHeaders(effectiveUserAgent, session)
+	var mu sync.Mutex
+	var workers sync.WaitGroup
+	jobs := make(chan string)
+	for range min(maxConcurrentLocations, len(targets)) {
+		workers.Go(func() {
+			for target := range jobs {
+				if location, err := locate(ctx, client, target, headers.Clone()); err == nil {
+					mu.Lock()
+					resolved[target] = location
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	for _, target := range targets {
+		jobs <- target
+	}
+	close(jobs)
+	workers.Wait()
+	return resolved, nil
+}
+
+func locate(ctx context.Context, client tlsclient.HttpClient, targetURL string, headers http.Header) (string, error) {
+	target, err := url.Parse(targetURL)
+	if err != nil {
+		return "", fmt.Errorf("http location: parse target URL: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("http location: create request: %w", err)
+	}
+	request.Header = headers
 	response, err := client.Do(request)
 	if err != nil {
 		return "", fmt.Errorf("http location: request: %w", err)
