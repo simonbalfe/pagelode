@@ -226,11 +226,7 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 		return fetch.Document{}, err
 	}
 	document := document(response, session)
-	if pinned != nil {
-		pinned.served(served)
-		return document, nil
-	}
-	if request.Identity != "" {
+	if pinned == nil && request.Identity != "" {
 		c.observe(ctx, served, request.Identity, host, document)
 	}
 	return document, nil

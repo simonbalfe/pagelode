@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
-	"sync"
 
 	"github.com/simonbalfe/pagelode/pkg/fetch"
 )
@@ -43,9 +41,6 @@ type isolated struct {
 	client   *Client
 	key      string
 	proxyURL string
-
-	mu    sync.Mutex
-	nodes []*node
 }
 
 func (c *Client) isolate() (*isolated, error) {
@@ -68,20 +63,9 @@ func (i *isolated) Capture(ctx context.Context, targetURL string, session fetch.
 	return i.client.render(ctx, targetURL, session, &options, nil, i)
 }
 
-func (i *isolated) served(target *node) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if !slices.Contains(i.nodes, target) {
-		i.nodes = append(i.nodes, target)
-	}
-}
-
 func (i *isolated) close(ctx context.Context) error {
-	i.mu.Lock()
-	nodes := slices.Clone(i.nodes)
-	i.mu.Unlock()
 	var failures []error
-	for _, target := range nodes {
+	for _, target := range i.client.nodes {
 		if err := i.client.do(ctx, target, http.MethodDelete, "/v1/identities/"+url.PathEscape(i.key), nil, nil); err != nil {
 			failures = append(failures, err)
 		}
