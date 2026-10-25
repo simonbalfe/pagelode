@@ -1,6 +1,6 @@
 # PageLode
 
-PageLode extracts clean Markdown, maps a site's page URLs, discovers the data endpoints behind web pages, and finds published email addresses.
+PageLode extracts clean Markdown, maps a site's page URLs, discovers the data endpoints behind web pages, finds published email addresses, and returns Google search results with the AI Overview.
 
 Each page loads through a waterfall: replay a stored clearance, try a browser-like HTTP request, and only render in a real browser (Patchright, in the Bun `browser-service/`) when the page needs JavaScript or is blocked. Optional CapSolver handles challenges that remain. See [architecture](docs/architecture.md).
 
@@ -24,6 +24,7 @@ make run-browser   # in a second terminal
 | `map` | List a site's pages, page templates, and script endpoints | One URL per line, or `--json` |
 | `map endpoints` | Find the data endpoints behind a page | JSON report |
 | `emails` | Find published email addresses on a site; `--input` for a list of sites | One address per line, or Postgres (`PAGELODE_DATABASE_URL`) with `--input` |
+| `google` | Search Google; `--ai-overview` adds the AI Overview, `--fill-pool` stocks browser-minted cookies so searches replay over plain HTTP | Overview and numbered results, or `--json` |
 | `profile login` | Save a signed-in browser for `--profile` | Named profile |
 | `serve` | Run the same operations as an HTTP API | API on `PORT` (default `8083`) |
 
@@ -55,7 +56,7 @@ Starts the API on `8083`, the browser service on `127.0.0.1:8090`, and Postgres 
 - [Site mapping](docs/map.md)
 - [Endpoint discovery](docs/discovery.md)
 - [Email finding](docs/emails.md)
-- [Google search](docs/google.md)
+- [Google search](docs/google.md): browser-minted cookies replayed over HTTP, measured cost against Serper, and browserless findings
 - [Batch scraping](docs/batch.md)
 - [Configuration](docs/configuration.md)
 - [Using PageLode as a library](docs/library.md)
