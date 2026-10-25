@@ -101,21 +101,45 @@ Measured through fresh Evomi mobile IPs, one request each, no cookie from Google
 
 | Client | User agent | Result |
 |---|---|---|
-| `curl` | one of the first three below, picked at random per request | 6 of 10 got results, 4 got `/sorry` |
+| `curl` | one of `Nokia6230i`, `Nokia7610`, `NokiaN72`, picked at random per request | 6 of 10 got results, 4 got `/sorry`; `NokiaN72` is refused, see below |
 | tls-client, Chrome 103 profile | `Nokia6230i` | 10 of 10 got results |
 | tls-client, Chrome 152 profile | `Nokia6230i` | 9 of 10 got results, 1 got `/sorry` |
 | `curl --compressed` | `Nokia6230i` | 5 of 5 got results |
 
-The user agents, all from SearXNG's `nokia_useragents` list. Only `Nokia6230i` was tested on its own; the last three were not tested at all:
+#### Which user agents work
+
+80 user agents were tried through tls-client with the Chrome 152 profile, 5 fresh IPs each, with `Nokia6230i` as the control in each run. Google answers a user agent in one of four ways, and the answer is the same on all 5 IPs:
+
+| Answer | Meaning | Examples |
+|---|---|---|
+| Results (basic page) | allowed | see below |
+| 200, "Update your browser" (2.3 KB) | recognised, not supported | other Nokia models (`Nokia6300`, `Nokia6233`, `NokiaN95`, `Nokia311`), Motorola RAZR, BlackBerry 8800, LG, Siemens, Windows CE IE, webOS TouchPad, PSP |
+| 403 Forbidden | blocked by name | `Browser/NetFront/3.3` strings, Opera 8.65 on Windows CE (the old SearXNG trick), old Android, Kindle, Nintendo DSi |
+| `/sorry` | treated as a bot | `NokiaN72`, Opera Mini, KaiOS, Lynx, w3m, Links, ELinks, Dillo, NetSurf, old desktop IE and Firefox, `curl`, `Wget` |
+
+Google matches the device name, not the full string:
+
+- **Nokia: a fixed list of models.** `Nokia6230i`, `Nokia6230`, `Nokia6280` and `Nokia7610` work with any version and suffix, even the bare `Nokia6230i`. Other real models and made-up ones (`Nokia1234`) get "Update your browser".
+- **Samsung: any `SAMSUNG-GT-` model.** `GT-E1200`, `GT-E1080`, `GT-C3300K`, `GT-E2121B` and the made-up `GT-E9999` all work, with `NetFront/3.5` or `4.2`. `SAMSUNG-SGH-E250` does not.
+- **Sony Ericsson:** `SonyEricssonK800i/R1KG Profile/MIDP-2.0 Configuration/CLDC-1.1` works, but the same string with `Browser/NetFront/3.3` gets 403.
+- `Profile/MIDP-2.0 Configuration/CLDC-1.1` alone, or after an unknown device name, gets "Update your browser".
+
+Working user agents:
 
 ```text
 Nokia6230i/2.0 (03.80) Profile/MIDP-2.0 Configuration/CLDC-1.1
-Nokia7610/2.0 (5.0509.0) SymbianOS/7.0s Series60/2.1 Profile/MIDP-2.0 Configuration/CLDC-1.0
-NokiaN72/2.0617.1.0.3 Series60/2.8 Profile/MIDP-2.0 Configuration/CLDC-1.1
-Nokia7610/2.0 (7.0642.0) SymbianOS/7.0s Series60/2.1 Profile/MIDP-2.0 Configuration/CLDC-1.0
 Nokia6230/2.0 (05.50) Profile/MIDP-2.0 Configuration/CLDC-1.1
 Nokia6280/2.0 (03.60) Profile/MIDP-2.0 Configuration/CLDC-1.1
+Nokia7610/2.0 (5.0509.0) SymbianOS/7.0s Series60/2.1 Profile/MIDP-2.0 Configuration/CLDC-1.0
+Nokia7610/2.0 (7.0642.0) SymbianOS/7.0s Series60/2.1 Profile/MIDP-2.0 Configuration/CLDC-1.0
+SAMSUNG-GT-E1200/E1200XXKL1 Profile/MIDP-2.0 Configuration/CLDC-1.1 TSS/2.5 Browser/NetFront/3.5
+SAMSUNG-GT-E1080/E1080XXJA1 Profile/MIDP-2.0 Configuration/CLDC-1.1 TSS/2.5 Browser/NetFront/3.5
+SAMSUNG-GT-C3300K/C3300KXXKC1 Profile/MIDP-2.0 Configuration/CLDC-1.1 TSS/2.5 Browser/NetFront/3.5
+SAMSUNG-GT-E2121B/E2121BXXJD1 Profile/MIDP-2.0 Configuration/CLDC-1.1 TSS/2.5 Browser/NetFront/4.2
+SonyEricssonK800i/R1KG Profile/MIDP-2.0 Configuration/CLDC-1.1
 ```
+
+The JavaScript wall never appeared for any of them: Google either serves the basic page or refuses outright.
 
 - Each result is a `div.zMzFAb` with title `a.fuLhoc span.CVA68e`, snippet `div.taTFJ span.FrIlee`, and a link `/url?q=<real url>&…`, so no goto resolution is needed.
 - A page is 22–37 KB decompressed but 4.5–7.4 KB on the wire with gzip, plus about 1.3 KB of response headers, against 162–245 KB for the replayed page. With a new connection per search, an estimated $0.02–0.04 per 1,000 successful searches at $2.20/GB; the TLS handshake share is not measured.
