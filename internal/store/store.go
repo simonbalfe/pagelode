@@ -14,6 +14,7 @@ import (
 
 	"github.com/simonbalfe/pagelode/pkg/emails"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
+	"github.com/simonbalfe/pagelode/pkg/google"
 )
 
 //go:embed schema.sql
@@ -136,6 +137,47 @@ func (s *Store) Generation(name string) (int, error) {
 func (s *Store) SaveGeneration(name string, generation int) error {
 	if err := s.queries.UpsertGeneration(context.Background(), UpsertGenerationParams{Name: name, Generation: int32(generation)}); err != nil {
 		return fmt.Errorf("store: save identity generation: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) LoadGoogleCookies(limit int) ([]google.Cookie, error) {
+	rows, err := s.queries.ListGoogleCookies(context.Background(), int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("store: load google cookies: %w", err)
+	}
+	cookies := make([]google.Cookie, 0, len(rows))
+	for _, row := range rows {
+		var stored storedSession
+		if err := json.Unmarshal(row.Session, &stored); err != nil {
+			return nil, fmt.Errorf("store: decode google cookie %d: %w", row.ID, err)
+		}
+		cookies = append(cookies, google.Cookie{
+			ID:       row.ID,
+			Session:  fetch.Session{UserAgent: stored.UserAgent, Cookies: stored.Cookies, ProxyURL: stored.ProxyURL, Headers: stored.Headers},
+			Searches: int(row.Searches),
+			MintedAt: row.MintedAt,
+		})
+	}
+	return cookies, nil
+}
+
+func (s *Store) SaveGoogleCookie(cookie google.Cookie) (int64, error) {
+	session := cookie.Session
+	encoded, err := json.Marshal(storedSession{UserAgent: session.UserAgent, Cookies: session.Cookies, ProxyURL: session.ProxyURL, Headers: session.Headers})
+	if err != nil {
+		return 0, fmt.Errorf("store: encode google cookie: %w", err)
+	}
+	id, err := s.queries.InsertGoogleCookie(context.Background(), InsertGoogleCookieParams{Session: encoded, Searches: int32(cookie.Searches), MintedAt: cookie.MintedAt})
+	if err != nil {
+		return 0, fmt.Errorf("store: save google cookie: %w", err)
+	}
+	return id, nil
+}
+
+func (s *Store) UpdateGoogleCookie(id int64, searches int, used time.Time, blocked bool) error {
+	if err := s.queries.UpdateGoogleCookie(context.Background(), UpdateGoogleCookieParams{ID: id, Searches: int32(searches), UsedAt: used, Blocked: blocked}); err != nil {
+		return fmt.Errorf("store: update google cookie: %w", err)
 	}
 	return nil
 }

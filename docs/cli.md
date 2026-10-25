@@ -11,6 +11,8 @@ pagelode map endpoints [--wait-ms 1500] [--profile <name>] [--stealth] [--verbos
 pagelode map endpoints --har <capture.har> [<URL>]
 pagelode emails [--max-pages 20] [--max-emails 100] [--max-duration 30s] [--render auto] [--profile <name>] [--verbose] <URL>
 pagelode emails --input <file|-> [--database <postgres-url>] [--workers 32] [--max-pages 8] [--max-emails 50] [--max-duration 20s] [--render never]
+pagelode google [--ai-overview] [--json] <query>
+pagelode google --fill-pool <n> [--workers 4] [--stop-after-failures 10]
 pagelode profile login <name> <URL>
 pagelode serve
 pagelode version
@@ -99,6 +101,27 @@ Crawls one site and prints one published email address per line. With `--input`,
 
 With `--input`, the `pagelode.email_sites` table holds one row per crawled site with its outcome, page counts, duration, any error, and when it was scraped, and the `pagelode.email_addresses` table holds one row per address and source page. Sites already in `email_sites` are skipped, so interrupting with Ctrl-C and rerunning resumes. Delete a site's row from `email_sites` (its addresses go with it) to crawl it again.
 
+## `pagelode google`
+
+Prints Google's organic results for the query: position, title, destination URL, and snippet. Words after the flags form the query, so quoting is optional. Google's `google.com/goto` links are resolved to the destination URLs.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--ai-overview` | off | Also return the AI Overview as Markdown with its sources, printed before the results |
+| `--json` | off | Print `query`, `results`, `aiOverview` (with `--ai-overview`), and `provider` (`replay` or `patchright`) |
+| `--fill-pool` | `0` | Instead of searching, mint cookies in the browser until the pool holds this many usable ones. Needs `PAGELODE_DATABASE_URL`; takes no query |
+| `--workers` | `4` | Browser searches at once with `--fill-pool` |
+| `--stop-after-failures` | `10` | With `--fill-pool`, stop after this many failed mints in a row; each failure waits 5 s first |
+
+Searches replay a pooled Google cookie and use the browser service only to mint one; see [Google search](google.md). `--fill-pool` stocks the pool ahead of time, so later searches never wait for the browser; progress goes to standard error and Ctrl-C stops it.
+
+```sh
+pagelode google best coffee london
+pagelode google --ai-overview why is the sky blue
+pagelode google --json --ai-overview 'how do tides work'
+pagelode google --fill-pool 1000
+```
+
 ## `pagelode profile login <name> <URL>`
 
 Opens a visible browser session on the browser service at the URL and prints its CDP URL. The session lasts up to one hour. Sign in in that window, then press Enter in the terminal to save the profile under `<name>` and close the session. Use it later with `--profile <name>` on `map endpoints` or `emails`. The browser service stores profiles in `BROWSER_SERVICE_PROFILES_DIR`.
@@ -115,4 +138,4 @@ Starts the HTTP API on `PORT` (default `8083`). See [HTTP API](api.md).
 
 ## Exit status
 
-`0` on success. `1` on any error, including a failed extraction or an endpoint capture whose outcome is not `ok`. The JSON output is still printed before a failed `--json` extraction or endpoint capture exits. `emails` exits `0` on a partial crawl and `1` only when every page failed. `map` exits `1` only when it found no URL and could not load the site.
+`0` on success. `1` on any error, including a failed extraction or an endpoint capture whose outcome is not `ok`. The JSON output is still printed before a failed `--json` extraction or endpoint capture exits. `emails` exits `0` on a partial crawl and `1` only when every page failed. `map` exits `1` only when it found no URL and could not load the site. `google` exits `1` when Google returned neither results nor an AI Overview, after printing the `--json` result.

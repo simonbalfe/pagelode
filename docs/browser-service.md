@@ -263,7 +263,7 @@ Some values are the same for every identity in one container: canvas and audio h
 | `BROWSER_SERVICE_MAX_WAITING` | `100` | Queued renders before `429` |
 | `BROWSER_SERVICE_MAX_SESSIONS` | `4` | Open CDP sessions |
 | `BROWSER_SERVICE_MAX_IDENTITIES` | `8` | Warm render identities |
-| `BROWSER_SERVICE_HEADLESS` | `false` | Headless is detectable; keep it off for protected sites |
+| `BROWSER_SERVICE_HEADLESS` | `false` | Headless Chrome is launched with its headed user agent: the service reads Chrome's user agent once from a throwaway headless launch and passes it with `HeadlessChrome/` replaced by `Chrome/` as `--user-agent`, which Google search accepts. Other headless signals remain; keep it off for Cloudflare-protected sites |
 | `BROWSER_SERVICE_CHANNEL` | `chrome` on macOS and Windows, bundled Chromium on Linux | `chrome` in the Docker image |
 | `BROWSER_SERVICE_EXECUTABLE_PATH` | empty | Explicit browser binary |
 | `BROWSER_SERVICE_CHROME_ARGS` | empty | Extra Chrome flags; the image sets the Mesa graphics flags |
@@ -429,24 +429,19 @@ One laptop-sized container, `BROWSER_SERVICE_CONCURRENCY=10`, Evomi mobile IPs i
 
 ### Google: AI Overviews
 
-Measured on 25 October 2026 on a laptop without a PageLode proxy, harvesting and replaying from the same IP.
+Measured on 25 October 2026 on a laptop without a PageLode proxy, harvesting and replaying from the same IP. `pagelode google` is built on these findings; see [Google search](google.md).
 
 - **No separate endpoint.** `pagelode map endpoints` on an informational search found one data request, `ogads-pa.clients6.google.com/…/GetAsyncData` (account widget data). The AI Overview arrives in the `/search` HTML document; the only related traffic is `gen_204` telemetry with an `aio` parameter.
-- **"Show more" fetches nothing.** Clicking `[aria-label="Show more AI Overview"]` over CDP sent only a `play.google.com/log` ping and did not change the page text; the full overview is already in the document.
-- **Replay returns it.** A tls-client GET of `/search` (`Chrome_152`, the render's `replay.headers` and cookies) returned 0.9–1 MB pages whose AI Overview text matched the browser's character for character, including for queries the browser never ran. The same request without cookies got the JavaScript wall.
+- **The visible part is cut short; the rest is deferred in the same document.** The overview's markup stops after a few sections at empty `<div id="sdh_…">` slots. Their HTML is in inline scripts in the same page, as `jsl.dh(this.id,'…')` and `jsl.dh("id","…")` calls with `\x3c`-escaped strings, which Google's JavaScript runs once the page is interactive; a browser on a fresh profile shows the cut-short version until the consent dialog is answered. Clicking "Show more AI Overview" with a real mouse sent only telemetry (`gen_204`, `client_204`, `play.google.com/log`). Filling the slots from those scripts gives the full overview from the replayed HTML.
+- **Replay returns it.** A tls-client GET of `/search` with a browser-minted cookie returned 0.9–1 MB pages carrying the overview, including for queries the browser never ran. The same request without cookies got the JavaScript wall.
 - **Locating it.** The overview sits in the `[data-scope-id="turn"]` ancestor of the `[role="heading"]` whose text is `AI Overview`. Google's class names are generated; do not select on them.
 
-`go run ./scripts/google aio` harvests one search through the browser service on a fresh identity, replays a second query over tls-client with the harvested cookies, prints both overviews, deletes the identity, and exits non-zero when either page has no AI Overview. `-harvest` and `-replay` set the queries; `PAGELODE_BROWSER_URL` and `PAGELODE_BROWSER_TOKEN` select the service. It sends no proxy, so it measures replay from the machine's own IP.
+### Google: cookie pool measurements
 
-### Google: minting a cookie pool
+Measured with throwaway mint and replay scripts (commit `16bdb8f`, since replaced by the pool in `pagelode google`) on the same machine and exit as above, headed Chrome.
 
-`go run ./scripts/google mint [-count 10] [-concurrency 2] [-database URL]` mints one clearance per fresh identity: a browser search, a check that the page is a results page with a `__Secure-ENID` cookie, one verification replay of a different query over tls-client, then a row in `pagelode.google_cookies` (created on first use) in `PAGELODE_DATABASE_URL`. A row holds the exit IP, harvest query, user agent, the render's `replay.headers`, every cookie, the `__Secure-ENID` length, and the replay count, last replay status and time, and `blocked_at` for later replay runs. Rows are private session data.
-
-First run, same machine and exit as above, headed Chrome, 2 at a time: 10 of 10 minted in 46 s (13 per minute), 2.4–10.5 s each with one 29 s outlier; `__Secure-ENID` 368–372 characters; every verification replay returned results. No `/sorry` was served.
-
-`go run ./scripts/google replay [-per-cookie 40] [-interval 3s] [-from-id N] [-to-id N] [-database URL]` replays every unblocked cookie below `-per-cookie` at once, one search every `-interval` per cookie, each search a different query. A search that is not a results page sets `blocked_at` and stops that cookie; every search updates `replays`, `last_replay_status`, and `last_replay_at`. The summary prints searches, results, AI Overviews, and for each blocked cookie the replay number and its age since minting.
-
-First replay run on those 10 cookies, same exit, all 400 replays sent (cookies 1–5 every 3 s, 6–10 every 15 s at the same time, then a 3 s resume for the four cookies stopped by timeouts):
+- **Minting:** 10 of 10 cookies minted 2 at a time in 46 s (13 per minute), 2.4–10.5 s each with one 29 s outlier; `__Secure-ENID` 368–372 characters; a verification replay of a different query returned results for every one. No `/sorry` was served.
+- **Replaying:** all 400 replays sent, cookies 1–5 every 3 s and 6–10 every 15 s at the same time, then a 3 s resume for four cookies stopped by timeouts.
 
 | Measure | Result |
 |---|---|
@@ -456,7 +451,11 @@ First replay run on those 10 cookies, same exit, all 400 replays sent (cookies 1
 | Timeouts | 4 cookies hit tls-client's 30 s timeout once mid-run (after 6, 24, 31, and 31 replays) and worked again on resume |
 | AI Overviews | 340 of the 385 results pages measured in the summaries |
 
-No cookie expired: `__Secure-ENID` is issued for about 395 days and `AEC` and `SEARCH_SAMESITE` for 180 days, so the block, not expiry, ends a cookie's use.
+No cookie expired: `__Secure-ENID` is issued for about 395 days and `AEC` and `SEARCH_SAMESITE` for 180 days, so the block, not expiry, ends a cookie's use. `PAGELODE_GOOGLE_COOKIE_SEARCHES` defaults to 40 (the minting search plus 39 replays), one below the first block seen.
+
+**Bulk minting from one IP** (`pagelode google --fill-pool 1000 --workers 4`, headless Chrome on Bun 1.4.4, same exit, the same evening after about 100 earlier mints): 304 cookies minted at 70–90 per minute without a failure, then Google answered `/sorry` (HTTP 429) to browser searches, and soon after to replays of already-minted cookies too. With `CAPSOLVER_API_KEY` set, the browser solver submitted reCAPTCHA answers for about 30 of those pages; Google rejected every one (HTTP 302 or 429 with no `GOOGLE_ABUSE_EXEMPTION`). The fill stopped after 33 failures in a row with 414 usable cookies in the pool. `/sorry` was a block on the IP, not on any one cookie, so a replay that hits it on the machine's own IP now fails the search and keeps every cookie; see [Google search](google.md#how-a-search-runs). How long the IP block lasts, and whether the stored cookies work again afterwards, is not yet measured.
+
+**Bulk minting through Evomi mobile proxies** (`PAGELODE_PROXY_URL` with a GB `hardsession-{session}` placeholder, so each cookie gets its own mobile IP; `--workers 12`, first 370 attempts of a fill to 1000): 160 cookies minted at about 31 per minute, 43% of attempts. Of the failures, 140 were `/sorry` (HTTP 429) on mobile IPs Google had already flagged, 66 were Evomi tunnel failures (`ERR_TUNNEL_CONNECTION_FAILED`), and 4 timed out. Replays through a minted cookie's own proxy session returned results and AI Overviews. How long a mobile `hardsession` keeps its IP, and so how long such a cookie stays usable, is not measured.
 
 ## Known gaps
 
@@ -472,11 +471,12 @@ No cookie expired: `__Secure-ENID` is issued for about 395 days and `AEC` and `S
 | One identity per PageLode proxy | PageLode sent no `identity`, so all its renders shared one browser and IP, and Go never rotated | Resolved: Go sends `pl-<hash>-g<generation>` keys and rotates after repeated blocks. A pool of identities per country remains future work |
 | Identity browser relaunched under load | One render passing its hard deadline (for example a challenge page that never clears) closed the identity's shared Chrome under every other render, then relaunched it on the same profile while the old one was still closing: `ProcessSingleton` launch failures, `Target page, context or browser has been closed`, and renders stuck behind a failed launch | Fixed on 21 October 2026 (see the **Launches** bullet under [Identities and rotation](#identities-and-rotation)). 240 renders at once, concurrency 16, one identity, local fixture with 20 never-clearing challenge pages and 10 never-answering pages, `timeout_ms` 15,000, two runs before and one after: 169–173 succeeded before, 210 after; `ProcessSingleton` 11–21 → 0; closed context 15–17 → 0; Chrome launches 3 → 1; normal pages failed 34–37 of 190 → 0 |
 | Service exits on a browser dying under open pages | When a Chrome dies under open pages, Patchright can reject internally (`Network.setCacheDisabled: … session closed`) and Bun exits on the unhandled rejection. Seen once while the deadline still closed shared browsers | Open: the service no longer closes a browser that renders are using, but a real Chrome crash can still take the service down |
+| Service crashes after about a dozen Chrome launches | Bun before 1.4 double-closes the extra stdio pipes Patchright gives Chrome (`--remote-debugging-pipe`), so a later launch throws `Failed to connect` (`ENOENT`) in `#createStdioObject` outside any `catch` and the process exits ([oven-sh/bun#30443](https://github.com/oven-sh/bun/issues/30443)). On Bun 1.3.5 `pagelode google --fill-pool`, which launches one Chrome per cookie, crashed the service after 10 to 15 mints every time | Fixed on 25 October 2026 by running Bun 1.4.4 (`oven/bun:1.4.4-debian`): 60 mints, 4 at a time, without a failure at 71 per minute. Run the service locally on Bun 1.4.4 or newer |
 
 ## Next steps
 
 1. Re-check the startup failure now that relaunches are serialised; repeat the 10-round Google reproducibility run, which also exercises Go's `/sorry` solver and identity rotation.
 2. Expose `wait_for` and `settle_ms` per extraction request.
-3. A Google search endpoint: identity pool per country, result parsing, `/goto` link resolution.
+3. Google search: `pagelode google` covers result parsing, AI Overviews, a cookie pool, and `/goto` resolution ([Google search](google.md)); an identity pool per country remains.
 4. Re-measure the CapSolver Cloudflare fallback now that it fetches the solved page over tls-client.
 5. Update the production deployment (`hetzner-infra/apps/pagelode/compose.yaml`), which still runs the old single container.

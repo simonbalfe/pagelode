@@ -15,6 +15,7 @@ import (
 	"github.com/simonbalfe/pagelode/pkg/discovery"
 	"github.com/simonbalfe/pagelode/pkg/emails"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
+	"github.com/simonbalfe/pagelode/pkg/google"
 	"github.com/simonbalfe/pagelode/pkg/sitemap"
 )
 
@@ -25,6 +26,7 @@ type Server struct {
 	mapper         *sitemap.Service
 	extractor      *fetch.Service
 	discoverer     *discovery.Service
+	google         *google.Service
 	extractLimiter *fetch.Limiter
 	routes         *fetch.Routes
 	timeout        time.Duration
@@ -48,6 +50,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /extract", s.extract)
 	mux.HandleFunc("POST /discover", s.discover)
 	mux.HandleFunc("POST /emails", s.emails)
+	mux.HandleFunc("POST /google", s.googleSearch)
 	mux.HandleFunc("POST /map", s.siteMap)
 	return mux
 }

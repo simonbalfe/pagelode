@@ -23,6 +23,7 @@ type Config struct {
 	CapSolverURL      string
 	CapSolverProxyURL string
 	DatabaseURL       string
+	GoogleCookieUses  int
 	ProxyURL          string
 	ProtectedDomains  []string
 	MaxConcurrency    int
@@ -53,6 +54,10 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 	browserNodeSlots, err := integer("PAGELODE_BROWSER_NODE_SLOTS", 16, 1)
+	if err != nil {
+		return Config{}, err
+	}
+	googleCookieUses, err := integer("PAGELODE_GOOGLE_COOKIE_SEARCHES", 40, 1)
 	if err != nil {
 		return Config{}, err
 	}
@@ -110,6 +115,7 @@ func LoadConfig() (Config, error) {
 		CapSolverURL:      capSolverURL,
 		CapSolverProxyURL: capSolverProxyURL,
 		DatabaseURL:       databaseURL,
+		GoogleCookieUses:  googleCookieUses,
 		ProxyURL:          proxyURL,
 		ProtectedDomains:  domains(value("PAGELODE_PROTECTED_DOMAINS", "crunchbase.com")),
 		MaxConcurrency:    maxConcurrency,

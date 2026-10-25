@@ -28,6 +28,23 @@ SELECT generation FROM generations WHERE name = $1;
 INSERT INTO generations (name, generation) VALUES ($1, $2)
 ON CONFLICT (name) DO UPDATE SET generation = excluded.generation;
 
+-- name: ListGoogleCookies :many
+SELECT id, session, searches, minted_at FROM google_cookies
+WHERE blocked_at IS NULL AND searches < @search_limit
+ORDER BY id;
+
+-- name: InsertGoogleCookie :one
+INSERT INTO google_cookies (session, searches, minted_at, used_at)
+VALUES (@session, @searches, @minted_at, @minted_at)
+RETURNING id;
+
+-- name: UpdateGoogleCookie :exec
+UPDATE google_cookies
+SET searches = greatest(searches, @searches),
+    used_at = @used_at,
+    blocked_at = CASE WHEN @blocked::boolean THEN @used_at ELSE blocked_at END
+WHERE id = @id;
+
 -- name: ListEmailSiteURLs :many
 SELECT url FROM email_sites;
 

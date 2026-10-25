@@ -142,6 +142,44 @@ func responseHeaders(header http.Header) map[string]string {
 	return headers
 }
 
+func (c *HTTPClient) Location(ctx context.Context, targetURL string, session Session) (string, error) {
+	target, err := url.Parse(targetURL)
+	if err != nil {
+		return "", fmt.Errorf("http location: parse target URL: %w", err)
+	}
+	client, err := c.client(target, session, tlsclient.WithNotFollowRedirects())
+	if err != nil {
+		return "", err
+	}
+	defer client.CloseIdleConnections()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("http location: create request: %w", err)
+	}
+	effectiveUserAgent := userAgent
+	if session.UserAgent != "" {
+		effectiveUserAgent = session.UserAgent
+	}
+	request.Header = requestHeaders(effectiveUserAgent, session)
+	response, err := client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("http location: request: %w", err)
+	}
+	_, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBytes))
+	closeErr := response.Body.Close()
+	if readErr != nil {
+		return "", fmt.Errorf("http location: read response: %w", readErr)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("http location: close response: %w", closeErr)
+	}
+	location, err := url.Parse(response.Header.Get("location"))
+	if err != nil || location.String() == "" {
+		return "", fmt.Errorf("http location: %s answered %d without a valid location", targetURL, response.StatusCode)
+	}
+	return target.ResolveReference(location).String(), nil
+}
+
 func (c *HTTPClient) Submit(ctx context.Context, form Form, session Session) (Document, error) {
 	action, err := url.Parse(form.Action)
 	if err != nil {

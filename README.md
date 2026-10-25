@@ -6,7 +6,7 @@ Each page loads through a waterfall: replay a stored clearance, try a browser-li
 
 ## Quick start
 
-You need Go and Bun. On macOS and Windows the browser service uses Google Chrome, so install Chrome as well.
+You need Go and Bun 1.4.4 or newer; older Bun crashes the browser service after about a dozen Chrome launches. On macOS and Windows the browser service uses Google Chrome, so install Chrome as well.
 
 ```sh
 make setup
@@ -33,6 +33,7 @@ pagelode map --json example.com
 pagelode map endpoints https://example.com/listings
 pagelode emails example.com
 pagelode emails --input sites.txt
+pagelode google --ai-overview why is the sky blue
 ```
 
 A typical workflow: `map` the site to find its page types, `extract` a sample of each, `map endpoints` on the interesting ones, then `emails` for contacts.
@@ -54,6 +55,7 @@ Starts the API on `8083`, the browser service on `127.0.0.1:8090`, and Postgres 
 - [Site mapping](docs/map.md)
 - [Endpoint discovery](docs/discovery.md)
 - [Email finding](docs/emails.md)
+- [Google search](docs/google.md)
 - [Batch scraping](docs/batch.md)
 - [Configuration](docs/configuration.md)
 - [Using PageLode as a library](docs/library.md)

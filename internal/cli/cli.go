@@ -20,6 +20,7 @@ import (
 	"github.com/simonbalfe/pagelode/pkg/discovery"
 	"github.com/simonbalfe/pagelode/pkg/emails"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
+	"github.com/simonbalfe/pagelode/pkg/google"
 	"github.com/simonbalfe/pagelode/pkg/sitemap"
 )
 
@@ -31,6 +32,7 @@ type application struct {
 	extractor      *fetch.Service
 	discoverer     *discovery.Service
 	extractLimiter *fetch.Limiter
+	google         *google.Service
 	routes         *fetch.Routes
 	store          *store.Store
 }
@@ -74,6 +76,9 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	if args[0] == "profile" {
 		return profileCommand(configuration, args[1:], stdout, stderr)
 	}
+	if args[0] == "google" {
+		return app.googleSearch(configuration, args[1:], stdout, stderr)
+	}
 	if args[0] == "map" {
 		if len(args) > 1 && args[1] == "endpoints" {
 			return app.endpoints(configuration, args[2:], stdout, stderr)
@@ -105,12 +110,16 @@ func newApplication(ctx context.Context, configuration Config) (*application, er
 func wire(configuration Config, persistence *store.Store) (*application, error) {
 	routes := fetch.NewRoutes(configuration.RouteTTL, configuration.ProtectedDomains)
 	clearances := fetch.NewClearances(configuration.RouteTTL)
+	googleCookies := google.NewPool(configuration.GoogleCookieUses, configuration.ProxyURL != "")
 	var generations browser.GenerationStore
 	if persistence != nil {
 		if err := routes.Restore(persistence); err != nil {
 			return nil, err
 		}
 		if err := clearances.Restore(persistence); err != nil {
+			return nil, err
+		}
+		if err := googleCookies.Restore(persistence); err != nil {
 			return nil, err
 		}
 		generations = persistence
@@ -135,6 +144,7 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 		mapper:         sitemap.New(httpClient, extractLimiter).WithBrowser(browserClient),
 		emailFinder:    emails.New(emailLoader, extractLimiter, configuration.MaxConcurrency),
 		discoverer:     discovery.New(renderer).WithProxy(configuration.ProxyURL != ""),
+		google:         google.New(googleCookies, browser.NewOneOff(browserClient, captchaTasks, httpClient), httpClient, extractLimiter),
 		extractor:      fetch.NewService(httpClient, renderer, capSolverFetcher, routes, clearances),
 		extractLimiter: extractLimiter,
 		routes:         routes,
@@ -225,7 +235,7 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 func (a *application) serve(configuration Config, output io.Writer) error {
 	logger := slog.New(slog.NewJSONHandler(output, nil))
-	apiServer := api.New(a.extractor, a.discoverer, a.extractLimiter, a.routes, configuration.RequestTimeout, logger).WithEmails(a.emailFinder).WithMap(a.mapper)
+	apiServer := api.New(a.extractor, a.discoverer, a.extractLimiter, a.routes, configuration.RequestTimeout, logger).WithEmails(a.emailFinder).WithMap(a.mapper).WithGoogle(a.google)
 	server := &http.Server{
 		Addr:              configuration.Address,
 		Handler:           apiServer.Handler(),

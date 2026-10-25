@@ -90,6 +90,15 @@ type Generation struct {
 	Generation int32
 }
 
+type GoogleCookie struct {
+	ID        int64
+	Session   []byte
+	Searches  int32
+	MintedAt  time.Time
+	UsedAt    time.Time
+	BlockedAt pgtype.Timestamptz
+}
+
 type RiverJob struct {
 	ID    int64
 	Kind  string

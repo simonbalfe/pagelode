@@ -13,7 +13,8 @@ PageLode has two processes: the Go service (`PAGELODE_*` variables) and the brow
 | `PAGELODE_BROWSER_TOKEN` | empty | Bearer token sent to every browser service node; must match `BROWSER_SERVICE_TOKEN` |
 | `PAGELODE_BROWSER_IDENTITIES` | `4` | Browser identities, each with its own Chrome and proxy session. Hosts are spread over them by a stable hash, each rotates on its own, and identity `n` renders on node `n` modulo the node count. Several identities keep one wedged Chrome from stalling every render |
 | `PAGELODE_BROWSER_NODE_SLOTS` | `16` | Renders PageLode sends to one browser service node at once; match that node's `BROWSER_SERVICE_CONCURRENCY` |
-| `PAGELODE_DATABASE_URL` | empty | Postgres URL (`postgres://` or `postgresql://`) for learned routes, clearances, identity generations, `emails --input` results, and the `extract batch` queue; see [database](#database) |
+| `PAGELODE_DATABASE_URL` | empty | Postgres URL (`postgres://` or `postgresql://`) for learned routes, clearances, identity generations, the Google cookie pool, `emails --input` results, and the `extract batch` queue; see [database](#database) |
+| `PAGELODE_GOOGLE_COOKIE_SEARCHES` | `40` | Searches one Google cookie serves in `pagelode google`, counting the search that minted it; see [Google search](google.md) |
 | `PAGELODE_PROXY_URL` | empty | Shared HTTP, HTTPS, SOCKS4, or SOCKS5 proxy template for every loader; see [proxies](#proxies) |
 | `CAPSOLVER_API_KEY` | empty | Enable CapSolver: the Cloudflare fallback, Google `/sorry`, and DataDome sliders. Only the PageLode process reads it |
 | `PAGELODE_CAPSOLVER_URL` | `https://api.capsolver.com` | CapSolver API base URL |
@@ -29,9 +30,9 @@ PageLode sends at most `PAGELODE_BROWSER_NODE_SLOTS` renders to each browser ser
 
 ### Database
 
-`PAGELODE_DATABASE_URL` points at a Postgres database. PageLode keeps its tables in the `pagelode` schema and creates them on start if they are missing. It holds learned routes, clearances (cookies, browser headers, proxy URL), and the current identity generation per proxy, so routes and clearances survive restarts and separate CLI runs; a process loads them once at start and does not see what other running processes learn later. Clearances are private, so restrict access to the database. Rows are loaded at start, expired rows are pruned, and every change is written through; a failed write is logged and does not stop the request.
+`PAGELODE_DATABASE_URL` points at a Postgres database. PageLode keeps its tables in the `pagelode` schema and creates them on start if they are missing. It holds learned routes, clearances (cookies, browser headers, proxy URL), the current identity generation per proxy, and the Google cookie pool, so routes, clearances, and Google cookies survive restarts and separate CLI runs; a process loads them once at start and does not see what other running processes learn later. Clearances and Google cookies are private, so restrict access to the database. Rows are loaded at start, expired rows are pruned, and every change is written through; a failed write is logged and does not stop the request.
 
-Without `PAGELODE_DATABASE_URL`, `extract`, `map`, `map endpoints`, single-site `emails`, and `serve` work with routes, clearances, and identity generations kept in memory for the life of the process. `emails --input` and every `extract batch` command need the database and fail without it; both also accept `--database <URL>`.
+Without `PAGELODE_DATABASE_URL`, `extract`, `map`, `map endpoints`, single-site `emails`, `google`, and `serve` work with routes, clearances, identity generations, and Google cookies kept in memory for the life of the process. `emails --input` and every `extract batch` command need the database and fail without it; both also accept `--database <URL>`.
 
 `compose.yaml` runs a `postgres:17` service on the `postgres-data` volume and points `pagelode` at it. Tests that need Postgres read `PAGELODE_TEST_DATABASE_URL` and skip when it is unset; each test uses its own schema and drops it afterwards.
 
@@ -44,7 +45,7 @@ The browser service owns the browser mode, Chrome channel, and saved profiles. I
 | `BROWSER_SERVICE_HOST` | `127.0.0.1` | Listen address |
 | `BROWSER_SERVICE_PORT` | `8090` | Listen port |
 | `BROWSER_SERVICE_TOKEN` | empty | Bearer token for `/v1/*`. Required when the host is not a loopback address |
-| `BROWSER_SERVICE_HEADLESS` | `false` | Run Chrome without a visible window. Cloudflare challenges only pass with `false` |
+| `BROWSER_SERVICE_HEADLESS` | `false` | Run Chrome without a visible window. Headless Chrome is launched with its headed user agent (`HeadlessChrome/` replaced by `Chrome/`), which Google search accepts. Cloudflare challenges were measured to pass only with `false` |
 | `BROWSER_SERVICE_CHANNEL` | `chrome` on macOS and Windows, bundled Chromium on Linux | Patchright browser channel. Set it empty to use bundled Chromium |
 | `BROWSER_SERVICE_PROFILES_DIR` | user configuration directory plus `pagelode/profiles` | Named authenticated discovery profiles |
 | `BROWSER_SERVICE_DATA_DIR` | user data directory plus `PageLode/Patchright` (`pagelode/patchright` on Linux) | Browser data for the warm identity pool |
@@ -104,7 +105,7 @@ The browser service receives only concrete proxy URLs and rejects any containing
 
 Patchright passes Cloudflare's standard challenge page without CapSolver when all of these hold:
 
-1. `BROWSER_SERVICE_HEADLESS=false` (the default), so Chrome runs with a visible window. Headless bundled Chromium stays blocked; its user agent contains `HeadlessChrome`.
+1. `BROWSER_SERVICE_HEADLESS=false` (the default), so Chrome runs with a visible window. Headless was blocked when its user agent contained `HeadlessChrome`; it has not been re-measured against Cloudflare since the service replaced that with the headed user agent.
 2. Google Chrome is installed and `BROWSER_SERVICE_CHANNEL` is `chrome` (the default on macOS and Windows).
 3. Either no proxy, or a sticky proxy as described above.
 

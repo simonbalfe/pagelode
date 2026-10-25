@@ -19,6 +19,7 @@ import (
 	"github.com/simonbalfe/pagelode/pkg/batch"
 	"github.com/simonbalfe/pagelode/pkg/emails"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
+	"github.com/simonbalfe/pagelode/pkg/google"
 )
 
 func testSchema(t *testing.T) (string, string) {
@@ -189,6 +190,57 @@ func TestSaveEmailReportReplacesPreviousResultsAndMarksSitesDone(t *testing.T) {
 	}
 	if !done["https://example.com/"] || !done["https://down.example/"] || len(done) != 2 {
 		t.Fatalf("FinishedEmailSites() = %v, want both saved sites", done)
+	}
+}
+
+func TestGoogleCookiesLoadOnlyUsableCookies(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	minted := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	session := fetch.Session{
+		UserAgent: "Chrome/156",
+		Cookies:   []fetch.Cookie{{Name: "__Secure-ENID", Value: "token", Domain: ".google.com"}},
+		ProxyURL:  "http://user-abc:secret@proxy.example:1000",
+		Headers:   map[string]string{"accept-language": "en-GB"},
+	}
+	ids := make([]int64, 3)
+	for index := range ids {
+		id, err := store.SaveGoogleCookie(google.Cookie{Session: session, Searches: 1, MintedAt: minted})
+		if err != nil {
+			t.Fatalf("SaveGoogleCookie() error = %v", err)
+		}
+		ids[index] = id
+	}
+	now := time.Now()
+	updates := []struct {
+		id       int64
+		searches int
+		blocked  bool
+	}{
+		{ids[0], 5, false},
+		{ids[0], 4, false},
+		{ids[1], 3, true},
+		{ids[2], 40, false},
+	}
+	for _, update := range updates {
+		if err := store.UpdateGoogleCookie(update.id, update.searches, now, update.blocked); err != nil {
+			t.Fatalf("UpdateGoogleCookie(%d) error = %v", update.id, err)
+		}
+	}
+
+	loaded, err := store.LoadGoogleCookies(40)
+	if err != nil {
+		t.Fatalf("LoadGoogleCookies() error = %v", err)
+	}
+	if len(loaded) != 1 {
+		t.Fatalf("LoadGoogleCookies() = %+v; want only the unblocked cookie below the limit", loaded)
+	}
+	got := loaded[0]
+	if got.ID != ids[0] || got.Searches != 5 || !got.MintedAt.Equal(minted) {
+		t.Errorf("loaded cookie id, searches, minted = %d, %d, %v; want %d, 5 (a late lower count never lowers it), %v", got.ID, got.Searches, got.MintedAt, ids[0], minted)
+	}
+	if got.Session.ProxyURL != session.ProxyURL || got.Session.Headers["accept-language"] != "en-GB" || got.Session.UserAgent != session.UserAgent || len(got.Session.Cookies) != 1 {
+		t.Errorf("loaded session = %+v; want %+v", got.Session, session)
 	}
 }
 

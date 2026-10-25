@@ -36,3 +36,12 @@ CREATE TABLE IF NOT EXISTS email_addresses (
 );
 
 CREATE INDEX IF NOT EXISTS email_addresses_address_idx ON email_addresses (address);
+
+CREATE TABLE IF NOT EXISTS google_cookies (
+    id bigserial PRIMARY KEY,
+    session jsonb NOT NULL,
+    searches integer NOT NULL,
+    minted_at timestamptz NOT NULL,
+    used_at timestamptz NOT NULL,
+    blocked_at timestamptz
+);

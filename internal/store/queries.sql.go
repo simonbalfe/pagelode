@@ -115,6 +115,25 @@ func (q *Queries) InsertEmailAddresses(ctx context.Context, arg InsertEmailAddre
 	return err
 }
 
+const insertGoogleCookie = `-- name: InsertGoogleCookie :one
+INSERT INTO google_cookies (session, searches, minted_at, used_at)
+VALUES ($1, $2, $3, $3)
+RETURNING id
+`
+
+type InsertGoogleCookieParams struct {
+	Session  []byte
+	Searches int32
+	MintedAt time.Time
+}
+
+func (q *Queries) InsertGoogleCookie(ctx context.Context, arg InsertGoogleCookieParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertGoogleCookie, arg.Session, arg.Searches, arg.MintedAt)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listBatchJobIDs = `-- name: ListBatchJobIDs :many
 SELECT id
 FROM river_job
@@ -195,6 +214,44 @@ func (q *Queries) ListEmailSiteURLs(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const listGoogleCookies = `-- name: ListGoogleCookies :many
+SELECT id, session, searches, minted_at FROM google_cookies
+WHERE blocked_at IS NULL AND searches < $1
+ORDER BY id
+`
+
+type ListGoogleCookiesRow struct {
+	ID       int64
+	Session  []byte
+	Searches int32
+	MintedAt time.Time
+}
+
+func (q *Queries) ListGoogleCookies(ctx context.Context, searchLimit int32) ([]ListGoogleCookiesRow, error) {
+	rows, err := q.db.Query(ctx, listGoogleCookies, searchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGoogleCookiesRow
+	for rows.Next() {
+		var i ListGoogleCookiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Session,
+			&i.Searches,
+			&i.MintedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRoutes = `-- name: ListRoutes :many
 SELECT host, provider, expires_at FROM routes
 `
@@ -217,6 +274,31 @@ func (q *Queries) ListRoutes(ctx context.Context) ([]Route, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateGoogleCookie = `-- name: UpdateGoogleCookie :exec
+UPDATE google_cookies
+SET searches = greatest(searches, $1),
+    used_at = $2,
+    blocked_at = CASE WHEN $3::boolean THEN $2 ELSE blocked_at END
+WHERE id = $4
+`
+
+type UpdateGoogleCookieParams struct {
+	Searches int32
+	UsedAt   time.Time
+	Blocked  bool
+	ID       int64
+}
+
+func (q *Queries) UpdateGoogleCookie(ctx context.Context, arg UpdateGoogleCookieParams) error {
+	_, err := q.db.Exec(ctx, updateGoogleCookie,
+		arg.Searches,
+		arg.UsedAt,
+		arg.Blocked,
+		arg.ID,
+	)
+	return err
 }
 
 const upsertClearance = `-- name: UpsertClearance :exec

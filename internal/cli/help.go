@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const rootDescription = "PageLode extracts Markdown, maps sites, discovers page data endpoints, and finds emails."
+const rootDescription = "PageLode extracts Markdown, maps sites, discovers page data endpoints, finds emails, and searches Google."
 
 type commandSpec struct {
 	name     string
@@ -107,6 +107,26 @@ uses the browser service only when the page needs it, and prints clean Markdown.
 			aliases: map[string]string{"json": "j"},
 		},
 		{
+			name:    "google",
+			summary: "Search Google and print the organic results, optionally with the AI Overview",
+			long: `Searches Google and prints the organic results (position, title, URL, snippet). With
+--ai-overview it also returns Google's AI Overview as Markdown with its sources. Google's
+google.com/goto links are resolved to the destination URLs. A search normally replays a
+pooled Google cookie over browser-like HTTP; the browser service runs only to mint a new
+cookie when the pool is empty or every cookie it tried was blocked. Each cookie serves up
+to PAGELODE_GOOGLE_COOKIE_SEARCHES searches (default 40). With PAGELODE_DATABASE_URL the
+pool survives restarts. --fill-pool <n> mints cookies until the pool holds n usable ones
+instead of searching. Exits non-zero when Google returns no results.`,
+			usage: []string{"pagelode google [flags] <query>", "pagelode google --fill-pool <n> [--workers 4] [--stop-after-failures 10]"},
+			examples: []string{
+				"pagelode google best coffee london",
+				"pagelode google --ai-overview why is the sky blue",
+				"pagelode google --json --ai-overview 'how do tides work'",
+				"pagelode google --fill-pool 1000",
+			},
+			flags: func(flags *flag.FlagSet) { defineGoogleFlags(flags) },
+		},
+		{
 			name:    "map",
 			summary: "List a site's pages, page templates, and script endpoints",
 			long: `Reads robots.txt, sitemaps (including .xml.gz), and page links breadth-first from the
@@ -139,8 +159,8 @@ Use it later with --profile <name> on map endpoints or emails.`,
 		{
 			name:    "serve",
 			summary: "Run the HTTP API",
-			long: `Starts the HTTP API on PORT (default 8083) with POST /extract, /map, /discover, and
-/emails, and GET /healthz.`,
+			long: `Starts the HTTP API on PORT (default 8083) with POST /extract, /map, /discover,
+/emails, and /google, and GET /healthz.`,
 			usage:    []string{"pagelode serve"},
 			examples: []string{"PORT=8083 pagelode serve"},
 		},

@@ -4,9 +4,12 @@ import type { Log } from "../shared/log.ts";
 import { personaLaunch, resolvePersona, writePreferences, type Persona } from "./persona.ts";
 
 type PersistentContextOptions = NonNullable<Parameters<typeof chromium.launchPersistentContext>[1]>;
+type LaunchOptions = NonNullable<Parameters<typeof chromium.launch>[0]>;
 type ProxySettings = NonNullable<PersistentContextOptions["proxy"]>;
 
 const launchTimeoutMs = 30_000;
+
+let userAgentProbe: Promise<string> | undefined;
 
 export type LaunchRequest = {
   readonly directory: string;
@@ -24,11 +27,12 @@ export async function launchBrowser(config: Config, log: Log, request: LaunchReq
   const persona = await resolvePersona(request.proxyURL, log);
   await writePreferences(request.directory, persona, request.proxyURL !== undefined);
   const { env, args } = personaLaunch(persona);
+  const userAgent = request.headless ? [`--user-agent=${await headedUserAgent(config)}`] : [];
   const options: PersistentContextOptions = {
     headless: request.headless,
     timeout: launchTimeoutMs,
     viewport: null,
-    args: [...config.chromeArgs, ...(request.args ?? []), ...args],
+    args: [...config.chromeArgs, ...(request.args ?? []), ...args, ...userAgent],
   };
   if (config.executablePath !== "") options.executablePath = config.executablePath;
   if (config.channel !== "") options.channel = config.channel;
@@ -36,6 +40,28 @@ export async function launchBrowser(config: Config, log: Log, request: LaunchReq
   if (request.proxyURL !== undefined) options.proxy = proxySettings(request.proxyURL);
   const context = await chromium.launchPersistentContext(request.directory, options);
   return { context, persona };
+}
+
+function headedUserAgent(config: Config): Promise<string> {
+  userAgentProbe ??= probeUserAgent(config).catch((error: unknown) => {
+    userAgentProbe = undefined;
+    throw error;
+  });
+  return userAgentProbe;
+}
+
+async function probeUserAgent(config: Config): Promise<string> {
+  const options: LaunchOptions = { headless: true, timeout: launchTimeoutMs, args: [...config.chromeArgs] };
+  if (config.executablePath !== "") options.executablePath = config.executablePath;
+  if (config.channel !== "") options.channel = config.channel;
+  const browser = await chromium.launch(options);
+  try {
+    const page = await browser.newPage();
+    const userAgent: string = await page.evaluate(() => navigator.userAgent);
+    return userAgent.replace("HeadlessChrome/", "Chrome/");
+  } finally {
+    await browser.close();
+  }
 }
 
 function proxySettings(raw: string): ProxySettings {

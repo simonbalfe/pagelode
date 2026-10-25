@@ -111,15 +111,15 @@ func New(baseURLs []string, token string, settle time.Duration, nodeSlots int, i
 }
 
 func (c *Client) Fetch(ctx context.Context, targetURL string, session fetch.Session) (fetch.Document, error) {
-	return c.render(ctx, targetURL, session, nil, nil)
+	return c.render(ctx, targetURL, session, nil, nil, nil)
 }
 
 func (c *Client) Capture(ctx context.Context, targetURL string, session fetch.Session, options fetch.CaptureOptions) (fetch.Document, error) {
-	return c.render(ctx, targetURL, session, &options, nil)
+	return c.render(ctx, targetURL, session, &options, nil, nil)
 }
 
 func (c *Client) Explore(ctx context.Context, targetURL string, session fetch.Session, options fetch.ExploreOptions) (fetch.Document, error) {
-	return c.render(ctx, targetURL, session, nil, &exploreRequest{MaxClicks: clampClicks(options.MaxClicks)})
+	return c.render(ctx, targetURL, session, nil, &exploreRequest{MaxClicks: clampClicks(options.MaxClicks)}, nil)
 }
 
 func clampClicks(requested int) int {
@@ -184,7 +184,7 @@ func (c *Client) CloseSession(ctx context.Context, id string) error {
 	return err
 }
 
-func (c *Client) render(ctx context.Context, targetURL string, session fetch.Session, capture *fetch.CaptureOptions, explore *exploreRequest) (fetch.Document, error) {
+func (c *Client) render(ctx context.Context, targetURL string, session fetch.Session, capture *fetch.CaptureOptions, explore *exploreRequest, pinned *isolated) (fetch.Document, error) {
 	if _, err := renderTimeout(ctx); err != nil {
 		return fetch.Document{}, err
 	}
@@ -207,6 +207,9 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 	host := hostname(targetURL)
 	preferred := 0
 	switch {
+	case pinned != nil:
+		request.Identity, request.ProxyURL = pinned.key, pinned.proxyURL
+		preferred = bucket(pinned.key, len(c.nodes))
 	case request.Profile != "":
 		preferred = bucket(request.Profile, len(c.nodes))
 		if c.identities != nil {
@@ -223,6 +226,10 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 		return fetch.Document{}, err
 	}
 	document := document(response, session)
+	if pinned != nil {
+		pinned.served(served)
+		return document, nil
+	}
 	if request.Identity != "" {
 		c.observe(ctx, served, request.Identity, host, document)
 	}
