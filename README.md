@@ -63,7 +63,7 @@ Starts the API on `8083`, the browser service on `127.0.0.1:8090`, and Postgres 
 - [Architecture](docs/architecture.md)
 - [Browser service](docs/browser-service.md)
 - [Browser stage performance](docs/browser-performance.md): measurements, capacity estimate, Lightpanda evaluation
-- [Comparison with Jina Reader and Firecrawl](docs/comparison.md): reliability, throughput, and content gaps on 100 URLs
+- [Comparison with Jina Reader, Firecrawl, and Context.dev](docs/comparison.md): reliability, throughput, and content gaps on 100 URLs
 - [Browser routing](docs/browser-routing.md)
 - [Browser stack decision](docs/browser-stack-decision.md)
 - [Cloudflare fallback status](docs/cloudflare-status.md)

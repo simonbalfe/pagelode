@@ -5,9 +5,9 @@ description: Reliability, speed, and content coverage of PageLode against Jina R
 tags: [benchmark, comparison, extraction]
 generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
 ---
-# Comparison with Jina Reader and Firecrawl
+# Comparison with Jina Reader, Firecrawl, and Context.dev
 
-Measured on 24 October 2026 from one Mac on a home connection. One run per tool; treat the numbers as a snapshot, not a benchmark suite.
+Measured on 24 and 25 October 2026 from one Mac on a home connection in the UK. One run per tool; treat the numbers as a snapshot, not a benchmark suite.
 
 ## Method
 
@@ -87,3 +87,37 @@ After the fixes, 12 pages still return far less text than Firecrawl:
 - Jina and Firecrawl were measured on free tiers with no key and a free key. Paid tiers have higher limits.
 - The word-overlap figures are approximate and count text the other tool may reasonably omit.
 - The 100-URL set is not a random sample of the web.
+
+## Context.dev (25 October 2026)
+
+Same URL mix (30 Hacker News front-page links of the day, 25 Wikipedia articles, 44 hand-picked pages; 99 live URLs). Context.dev ran `POST /v1/web/scrape` with `formats.markdown`, `maxAgeMs: 0` (every response a cache miss), and its default whole-page output. The key allowed 2 concurrent requests. PageLode ran the API with `maxChars: 0`, headed Chrome, no proxy.
+
+| 99 URLs | Context.dev | PageLode before | PageLode after |
+|---|---|---|---|
+| Real page returned | 97 | 95 | 95 |
+| Challenge page returned as content | 0 | 1 (reddit) | 0 |
+| Wall time | 158 s at 2 concurrent | 12.4 s at 20 concurrent | 16.6 s at 20 concurrent |
+| Median latency | 1.19 s | 0.63 s | 1.07 s |
+| Renders in the browser | every page | 16 | 37 |
+| Mean share of Context.dev's words in PageLode's output | | 0.667 | 0.774 |
+| Median share | | 0.773 | 0.921 |
+
+Word share counts distinct words of five or more letters, links removed. Context.dev keeps navigation, sidebars, and footers, which PageLode removes on purpose, so 1.0 is not the target.
+
+Where the missing words came from before the change, over the 98 pages both returned:
+
+| Cause | Missing words |
+|---|---|
+| `auto` returned Readability's article, which drops tables, captions, hatnotes, references, navboxes, and some paragraphs | 14,566 |
+| Not in the HTML PageLode loaded: JavaScript-filled components, and pages Context.dev saw in a US edition (Indeed, Nike, Airbnb, Booking, CNN redirect UK visitors) | 10,469 |
+| Navigation, footers, headers, asides, and forms removed as boilerplate | 4,417 |
+| Other text in the HTML (inline data, image alt text, `hidden` regions) | 2,711 |
+
+Changes:
+
+1. `auto` returns the cleaned page instead of the article, and keeps the article only when cleaning removed it. Wikipedia went from 0.61–0.89 to 0.97–0.99.
+2. The cleaned page keeps article headers and footers, forms of 500 or more characters, `hidden="until-found"` sections (collapsed Wikipedia navboxes in the browser), and image alt text.
+3. HTTP results from client-rendered apps are compared with a browser render, and the longer one wins. `github.com/torvalds/linux` went from 0.11 to 0.96 because the file table appears only after rendering.
+4. Reddit's "Prove your humanity" page is classified as a challenge, so it fails instead of being returned as content.
+
+Costs: about 40% more text (9.2 M to 13.1 M characters over the run), 21 more browser renders, and a median latency of 1.07 s instead of 0.63 s. `--mode article` still returns only the article. The rendered BBC homepage is the UK edition, so its overlap with Context.dev's US page fell from 0.74 to 0.43.
