@@ -1,3 +1,19 @@
+---
+type: Reference
+title: Site mapping
+description: How pagelode map and POST /map discover a site's page URLs, sample and deduplicate crawls, and report templates and endpoints.
+tags: [map, crawling, sitemap, cli, api]
+sources:
+  - resource: ../pkg/sitemap/
+    title: Site mapping package
+  - resource: ../internal/cli/
+    title: CLI package
+  - resource: ../internal/api/
+    title: API server package
+  - resource: ../scripts/discovery-bench.sh
+    title: Discovery benchmark script
+generated: { by: human:simon, at: 2026-10-20T22:08:52Z }
+---
 # Site mapping
 
 `pagelode map` and `POST /map` list the page URLs of one site. Flags are listed in the [CLI reference](cli.md#pagelode-map). To see the data endpoints a single page calls, use `pagelode map endpoints`; see [endpoint discovery](discovery.md).

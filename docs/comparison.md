@@ -1,3 +1,10 @@
+---
+type: Research
+title: Comparison with Jina Reader, Firecrawl, and Context.dev
+description: Reliability, speed, and content coverage of PageLode against Jina Reader, Firecrawl, and Context.dev over a 100-URL set, and the fixes it prompted.
+tags: [benchmark, comparison, extraction]
+generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
+---
 # Comparison with Jina Reader and Firecrawl
 
 Measured on 24 October 2026 from one Mac on a home connection. One run per tool; treat the numbers as a snapshot, not a benchmark suite.

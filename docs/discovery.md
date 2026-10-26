@@ -1,3 +1,19 @@
+---
+type: Reference
+title: Endpoint discovery
+description: How map endpoints and POST /discover capture page traffic or HAR input and report endpoints, protocols, auth, pagination, and profiles.
+tags: [discovery, endpoints, har, profiles]
+sources:
+  - resource: ../pkg/discovery/
+    title: Discovery analyzer
+  - resource: ../internal/api/discover.go
+    title: Discover HTTP handler
+  - resource: ../internal/cli/endpoints.go
+    title: map endpoints CLI
+  - resource: ../browser-service/src/
+    title: Browser service capture and profiles
+generated: { by: human:simon, at: 2026-10-20T23:51:05Z }
+---
 # Endpoint discovery
 
 PageLode exposes two operations:

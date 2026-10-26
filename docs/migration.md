@@ -1,3 +1,10 @@
+---
+type: Plan
+title: "OpenExtract → PageLode rewrite plan"
+description: Phased plan, architecture, and acceptance gates for replacing OpenExtract with the Go-first PageLode service.
+tags: [migration, openextract, architecture]
+generated: { by: human:simon, at: 2026-10-19T17:58:44Z }
+---
 # OpenExtract → PageLode rewrite plan
 
 PageLode is a parallel Go-first implementation. OpenExtract remains deployable

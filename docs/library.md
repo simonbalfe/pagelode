@@ -1,3 +1,23 @@
+---
+type: Reference
+title: Using PageLode as a library
+description: Overview of PageLode's importable Go packages under pkg/ with an example of fetching a page.
+tags: [library, go, packages]
+sources:
+  - resource: ../pkg/fetch/
+    title: Fetch package
+  - resource: ../pkg/browser/
+    title: Browser client package
+  - resource: ../pkg/sitemap/
+    title: Site mapping package
+  - resource: ../pkg/discovery/
+    title: Discovery package
+  - resource: ../pkg/emails/
+    title: Email finding package
+  - resource: ../pkg/batch/
+    title: Batch package
+generated: { by: human:simon, at: 2026-10-20T23:51:05Z }
+---
 # Using PageLode as a library
 
 The packages under `pkg/` are importable; `internal/` holds the app's CLI, HTTP API, config, and Postgres store.

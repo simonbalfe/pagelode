@@ -1,3 +1,15 @@
+---
+type: Decision
+title: Browser stack decision
+description: Why every browser runs in the Bun browser service, why Chromedp was removed, and when a Go-native stealth tier or Camoufox would be justified.
+tags: [browser, stealth, chromedp, architecture]
+sources:
+  - resource: ../browser-service/
+    title: Browser service
+  - resource: https://bot-detector.rebrowser.net/
+    title: Rebrowser bot detector
+generated: { by: human:simon, at: 2026-10-20T22:08:52Z }
+---
 # Browser stack decision
 
 Which process owns browsers, and why PageLode does not build a Go-native stealth browser. [Browser service](browser-service.md) describes the service as it runs today; this page records the decision and the work it implied.

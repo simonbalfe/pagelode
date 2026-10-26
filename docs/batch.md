@@ -1,3 +1,15 @@
+---
+type: Reference
+title: Batch scraping
+description: How extract batch runs two-stage bulk extraction on River job queues in Postgres, with flags, status states, output files and measurements.
+tags: [batch, river, postgres, extract]
+sources:
+  - resource: ../pkg/batch/
+    title: Batch package
+  - resource: https://riverqueue.com
+    title: River job queue
+generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
+---
 # Batch scraping
 
 `pagelode extract batch` scrapes millions of URLs through a [River](https://riverqueue.com) job queue in Postgres. Any number of `extract batch run` processes, on any number of machines, can work on the same queue at once.

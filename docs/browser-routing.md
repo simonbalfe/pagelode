@@ -1,3 +1,19 @@
+---
+type: Reference
+title: Browser routing
+description: Rule-by-rule account of how PageLode classifies responses and decides when extraction and email loading escalate to the browser service.
+tags: [routing, browser, classification, fetch]
+sources:
+  - resource: ../pkg/fetch/orchestrator.go
+    title: Extraction waterfall
+  - resource: ../pkg/fetch/classify.go
+    title: Response classifier
+  - resource: ../pkg/fetch/signatures.json
+    title: Shared block signatures
+  - resource: ../pkg/emails/loader.go
+    title: Email page loader
+generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
+---
 # Browser routing
 
 This document describes exactly how PageLode decides whether a page needs a browser. Every browser runs in the single Bun browser service (`browser-service/`). [architecture.md](architecture.md) gives the overview; this page is the rule-by-rule breakdown.

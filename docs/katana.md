@@ -1,3 +1,17 @@
+---
+type: Research
+title: What PageLode can take from Katana
+description: Review of ProjectDiscovery's Katana crawler and which of its crawling and endpoint-discovery ideas PageLode has adopted or should adopt.
+tags: [katana, crawling, discovery, research]
+sources:
+  - resource: https://github.com/projectdiscovery/katana
+    title: Katana repository
+  - resource: ../pkg/sitemap/
+    title: Site mapping package
+  - resource: ../pkg/discovery/classifier.go
+    title: Endpoint classifier
+generated: { by: human:simon, at: 2026-10-20T22:08:52Z }
+---
 # What PageLode can take from Katana
 
 [Katana](https://github.com/projectdiscovery/katana) is ProjectDiscovery's Go crawler (MIT, about 17.7k stars). This page records what in it is useful to PageLode, read from its source on 19 October 2026. The [roadmap](roadmap.md) owns priorities. Status on 20 October 2026: URL-shape sampling, content-similarity skipping, cycle-safe breadth-first crawling, robots rules, and regex endpoint extraction from scripts are implemented in `pagelode map`; jsluice is not used because it needs cgo and the build is `CGO_ENABLED=0`. Endpoint classification gaps (SOAP, GraphQL variants, gRPC-Web, auth schemes) are closed in discovery. Katana's headless engine and stealth remain unused by design. Ported ideas are credited in `licenses/katana.txt`.

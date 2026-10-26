@@ -1,3 +1,19 @@
+---
+type: Reference
+title: Email finding
+description: How pagelode emails and POST /emails crawl a site for published addresses, including limits, render modes, bulk input, and profiles.
+tags: [emails, crawling, cli, api]
+sources:
+  - resource: ../pkg/emails/
+    title: Email crawler and extractor
+  - resource: ../internal/cli/emails.go
+    title: emails CLI
+  - resource: ../internal/cli/emails_bulk.go
+    title: emails --input bulk mode
+  - resource: ../internal/api/emails.go
+    title: Emails HTTP handler
+generated: { by: human:simon, at: 2026-10-20T23:51:05Z }
+---
 # Email finding
 
 `pagelode emails` and `POST /emails` search a website for published email addresses. The CLI prints unique addresses. The API and verbose CLI output include source URLs, discovery methods, page outcomes, and crawl coverage.

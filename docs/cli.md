@@ -1,3 +1,15 @@
+---
+type: Reference
+title: CLI reference
+description: Commands, flags, defaults, and exit statuses of the pagelode CLI, covering extract, batch, map, emails, google, profile, and serve.
+tags: [cli, usage]
+sources:
+  - resource: ../internal/cli/
+    title: CLI package
+  - resource: ../cmd/pagelode/
+    title: CLI entry point
+generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
+---
 # CLI reference
 
 ```text

@@ -1,3 +1,19 @@
+---
+type: Reference
+title: Configuration
+description: Environment variables for the PageLode Go service and browser service, plus Postgres, proxy sessions, CapSolver, Cloudflare, and protected domains.
+tags: [configuration, environment, proxies, database]
+sources:
+  - resource: ../internal/cli/config.go
+    title: PageLode configuration loading
+  - resource: ../browser-service/src/config.ts
+    title: Browser service configuration
+  - resource: ../internal/store/
+    title: Postgres state store
+  - resource: ../compose.yaml
+    title: Docker Compose services
+generated: { by: human:simon, at: 2026-10-25T21:59:27Z }
+---
 # Configuration
 
 PageLode is configured with environment variables. Defaults are suitable for local development.

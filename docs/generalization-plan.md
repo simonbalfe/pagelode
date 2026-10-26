@@ -1,3 +1,10 @@
+---
+type: Plan
+title: PageLode beyond Markdown extraction
+description: Implementation direction for growing PageLode into a structured scraping service, from discovery through recipes, crawling, storage, and agent access.
+tags: [roadmap, discovery, scraping, recipes]
+generated: { by: human:simon, at: 2026-10-20T22:08:52Z }
+---
 # PageLode beyond Markdown extraction
 
 The [feature roadmap](roadmap.md) tracks planned capabilities, priorities, proposed interfaces, and completion criteria informed by Spider, Firecrawl, and Crawl4AI. This document covers the implementation direction and discovery design.

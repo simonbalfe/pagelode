@@ -1,3 +1,21 @@
+---
+type: Reference
+title: PageLode architecture
+description: Internal design of PageLode covering the request lifecycle, loaders, browser service boundary, classification, extraction, concurrency and deployment.
+tags: [architecture, fetch, browser, deployment]
+sources:
+  - resource: ../pkg/fetch/
+    title: Extraction core
+  - resource: ../pkg/browser/
+    title: Browser service client
+  - resource: ../internal/
+    title: CLI, API and store wiring
+  - resource: ../browser-service/src/
+    title: Bun browser service
+  - resource: ../compose.yaml
+    title: Compose deployment
+generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
+---
 # PageLode architecture
 
 This document describes PageLode's internal design, request lifecycle, browser boundary, escalation policy, and operational limits.

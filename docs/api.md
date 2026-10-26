@@ -1,3 +1,13 @@
+---
+type: Reference
+title: HTTP API
+description: Endpoints, request fields and response shape of the pagelode serve HTTP API and their CLI equivalents.
+tags: [api, http, extract]
+sources:
+  - resource: ../internal/api/
+    title: API server package
+generated: { by: human:simon, at: 2026-10-25T21:59:27Z }
+---
 # HTTP API
 
 `pagelode serve` starts the API on `PORT` (default `8083`).

@@ -1,3 +1,10 @@
+---
+type: Research
+title: Cloudflare status
+description: How PageLode passes Cloudflare challenges with Patchright and CapSolver, with test results, requirements, and known gaps.
+tags: [cloudflare, challenges, capsolver, patchright]
+generated: { by: human:simon, at: 2026-10-19T17:58:44Z }
+---
 # Cloudflare status
 
 Status recorded on 5 October 2026.

@@ -1,3 +1,17 @@
+---
+type: Reference
+title: Browser service
+description: How the Bun and Hono browser service renders pages, manages identities, sessions, and profiles, and exposes its HTTP and CDP API.
+tags: [browser, patchright, api, identities]
+sources:
+  - resource: ../browser-service/src/
+    title: Browser service source
+  - resource: ../pkg/browser/
+    title: Go browser client
+  - resource: ../pkg/fetch/signatures.json
+    title: Shared block and challenge signatures
+generated: { by: human:simon, at: 2026-10-25T22:35:43Z }
+---
 # Browser service
 
 The browser service runs every browser for PageLode; Go has no browser of its own. It is a separate Bun + Hono application in [`browser-service/`](../browser-service) with its own image, so browser capacity scales independently of the Go core and agents can drive browsers directly over CDP.

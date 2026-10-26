@@ -1,3 +1,17 @@
+---
+type: Plan
+title: PageLode roadmap
+description: Current feature status and prioritised plan for expanding PageLode into a general scraping service with sessions, crawling, extraction, and jobs.
+tags: [roadmap, planning, features]
+sources:
+  - resource: https://spider.cloud/docs/api/
+    title: Spider API
+  - resource: https://docs.firecrawl.dev/api-reference/v2-openapi.json
+    title: Firecrawl OpenAPI
+  - resource: https://docs.crawl4ai.com/core/self-hosting/
+    title: Crawl4AI self-hosting
+generated: { by: human:simon, at: 2026-10-20T23:51:05Z }
+---
 # PageLode roadmap
 
 ## Direction and current status

@@ -1,3 +1,19 @@
+---
+type: Research
+title: Browser stage performance
+description: Measurements of browser-stage throughput and bottlenecks from a 10,000-URL Common Crawl run, capacity estimates, and a Lightpanda evaluation.
+tags: [performance, browser, benchmark, lightpanda]
+sources:
+  - resource: https://lightpanda.io/blog/posts/from-local-to-real-world-benchmarks
+    title: Lightpanda real-world benchmark
+  - resource: https://github.com/atom41research/headlessperfbench
+    title: headlessperfbench
+  - resource: https://arxiv.org/html/2606.14525v1
+    title: Detecting Bot Detection
+  - resource: https://chromium.googlesource.com/chromium/src/+/refs/tags/150.0.7871.124/docs/process_model_and_site_isolation.md
+    title: Chromium process model and site isolation
+generated: { by: human:simon, at: 2026-10-20T23:51:05Z }
+---
 # Browser stage performance
 
 Notes from the 10,000-URL Common Crawl run on 20–21 October 2026 (`data/commoncrawl.duckdb`), an Apple M4 Pro laptop with 12 cores and 24 GB of RAM, one home IP, no proxy, headless Chrome. About 13% of URLs (1,328) needed the browser stage; the rest finished over HTTP.
