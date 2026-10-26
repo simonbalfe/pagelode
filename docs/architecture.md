@@ -32,6 +32,10 @@ PageLode is designed around five constraints:
 
 ## System overview
 
+![PageLode extract components: callers, Go service, HTTP and browser engines, outside services, and Postgres](assets/extract-architecture.svg)
+
+The orchestrator tries the engines in order: 1 replay, 2 HTTP, 3 Lightpanda, 4 Patchright, 5 CapSolver. Batch workers skip Lightpanda.
+
 ```mermaid
 flowchart LR
     Caller[API client] --> API[Go HTTP API]

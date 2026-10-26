@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 890" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <style>
+    text { fill: #0b0b0b; }
+    .hd { fill: #ffffff; font-weight: 800; font-size: 17px; }
+    .hd2 { fill: #ffffff; font-size: 13px; opacity: 0.95; }
+    .t { font-weight: 800; font-size: 15.5px; }
+    .d { font-size: 13.5px; fill: #27272a; }
+    .m { font-size: 13px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; fill: #27272a; }
+    .flow { fill: none; stroke: #111111; stroke-width: 3; }
+    .flowd { fill: none; stroke: #111111; stroke-width: 3; stroke-dasharray: 8 6; }
+    .badge { fill: #0b0b0b; stroke: #ffffff; stroke-width: 2; }
+    .bt { fill: #ffffff; font-weight: 800; font-size: 14px; text-anchor: middle; }
+    .elabel { font-weight: 700; font-size: 13.5px; }
+    .tag { font-weight: 700; font-size: 13px; }
+    .lg { font-weight: 700; font-size: 13.5px; }
+  </style>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#111111"/>
+    </marker>
+  </defs>
+  <rect width="1300" height="890" fill="#ffffff"/>
+  <rect x="20" y="14" width="16" height="16" rx="4" fill="#1d4ed8"/><text class="lg" x="44" y="27">Callers</text><rect x="123" y="14" width="16" height="16" rx="4" fill="#6d28d9"/><text class="lg" x="147" y="27">Go service</text><rect x="249" y="14" width="16" height="16" rx="4" fill="#047857"/><text class="lg" x="273" y="27">HTTP engines</text><rect x="390" y="14" width="16" height="16" rx="4" fill="#c2410c"/><text class="lg" x="414" y="27">Browser service</text><rect x="554" y="14" width="16" height="16" rx="4" fill="#b91c1c"/><text class="lg" x="578" y="27">Postgres</text><rect x="664" y="14" width="16" height="16" rx="4" fill="#0e7490"/><text class="lg" x="688" y="27">Cache / output</text><rect x="820" y="14" width="16" height="16" rx="4" fill="#334155"/><text class="lg" x="844" y="27">Outside</text><rect x="923" y="14" width="16" height="16" rx="4" fill="none" stroke="#111111" stroke-width="2" stroke-dasharray="4 3"/><text class="lg" x="947" y="27">Optional or bypass</text><circle cx="1112" cy="22" r="11" fill="#0b0b0b"/><text class="bt" x="1112" y="27">1</text><text class="lg" x="1130" y="27">Engine order</text>
+  <g transform="translate(0 40)">
+    
+
+    <rect x="20" y="60" width="200" height="540" rx="12" fill="#dbeafe" stroke="#1d4ed8" stroke-width="3.5"/>
+    <path d="M20 72 a12 12 0 0 1 12 -12 h176 a12 12 0 0 1 12 12 V104 H20 z" fill="#1d4ed8"/>
+    <text class="hd" x="120" y="88" text-anchor="middle">CALLERS</text>
+
+    <rect x="35" y="120" width="170" height="56" rx="8" fill="#fff" stroke="#1d4ed8" stroke-width="2.5"/>
+    <text class="t" x="47" y="142">HTTP API</text>
+    <text class="m" x="47" y="164">POST /extract</text>
+
+    <rect x="35" y="250" width="170" height="56" rx="8" fill="#fff" stroke="#1d4ed8" stroke-width="2.5"/>
+    <text class="t" x="47" y="272">CLI</text>
+    <text class="m" x="47" y="294">pagelode extract</text>
+
+    <rect x="35" y="337" width="170" height="56" rx="8" fill="#fff" stroke="#1d4ed8" stroke-width="2.5"/>
+    <text class="t" x="47" y="359">Batch workers</text>
+    <text class="m" x="47" y="381">extract batch</text>
+
+    <rect x="290" y="60" width="340" height="540" rx="12" fill="#ede9fe" stroke="#6d28d9" stroke-width="3.5"/>
+    <path d="M290 72 a12 12 0 0 1 12 -12 h316 a12 12 0 0 1 12 12 V104 H290 z" fill="#6d28d9"/>
+    <text class="hd" x="460" y="88" text-anchor="middle">PAGELODE SERVICE (Go)</text>
+
+    <rect x="310" y="120" width="300" height="56" rx="8" fill="#fff" stroke="#6d28d9" stroke-width="2.5"/>
+    <text class="t" x="322" y="142">Gate</text>
+    <text class="d" x="322" y="164">limiter 20 run / 100 wait · 90 s deadline</text>
+
+    <rect x="310" y="210" width="300" height="120" rx="8" fill="#fff" stroke="#6d28d9" stroke-width="2.5"/>
+    <text class="t" x="322" y="234">Orchestrator</text>
+    <text class="m" x="322" y="256">fetch.Service</text>
+    <text class="d" x="322" y="282">cheapest engine first</text>
+    <text class="d" x="322" y="304">first usable page wins</text>
+
+    <rect x="310" y="350" width="140" height="70" rx="8" fill="#fff" stroke="#6d28d9" stroke-width="2.5"/>
+    <text class="t" x="322" y="374">Classifier</text>
+    <text class="d" x="322" y="396">ok · render</text>
+    <text class="d" x="322" y="413">blocked · dead</text>
+
+    <rect x="470" y="350" width="140" height="70" rx="8" fill="#fff" stroke="#6d28d9" stroke-width="2.5"/>
+    <text class="t" x="482" y="374">Extractor</text>
+    <text class="d" x="482" y="396">HTML → Markdown</text>
+    <text class="d" x="482" y="413">links · title</text>
+
+    <rect x="310" y="460" width="300" height="70" rx="8" fill="#fff" stroke="#0e7490" stroke-width="2.5"/>
+    <text class="t" x="322" y="484">Route + clearance cache</text>
+    <text class="d" x="322" y="506">host → Patchright · saved cookies</text>
+    <text class="d" x="322" y="523">TTL 30 min</text>
+
+    <rect x="720" y="60" width="290" height="194" rx="12" fill="#d1fae5" stroke="#047857" stroke-width="3.5"/>
+    <path d="M720 72 a12 12 0 0 1 12 -12 h266 a12 12 0 0 1 12 12 V108 H720 z" fill="#047857"/>
+    <text class="hd" x="865" y="84" text-anchor="middle">HTTP ENGINE</text>
+    <text class="hd2" x="865" y="101" text-anchor="middle">tls-client in the Go process</text>
+
+    <rect x="735" y="120" width="260" height="56" rx="8" fill="#fff" stroke="#047857" stroke-width="2.5"/>
+    <text class="t" x="747" y="142">Replay</text>
+    <text class="d" x="747" y="164">saved clearance · Chrome 152 TLS</text>
+
+    <rect x="735" y="186" width="260" height="56" rx="8" fill="#fff" stroke="#047857" stroke-width="2.5"/>
+    <text class="t" x="747" y="208">HTTP fetch</text>
+    <text class="d" x="747" y="230">Chrome 150 TLS · 30 s · 12 MiB</text>
+
+    <rect x="720" y="290" width="290" height="194" rx="12" fill="#ffedd5" stroke="#c2410c" stroke-width="3.5"/>
+    <path d="M720 302 a12 12 0 0 1 12 -12 h266 a12 12 0 0 1 12 12 V338 H720 z" fill="#c2410c"/>
+    <text class="hd" x="865" y="314" text-anchor="middle">BROWSER-SERVICE NODES</text>
+    <text class="hd2" x="865" y="331" text-anchor="middle">POST /v1/render · 16 slots per node</text>
+
+    <rect x="735" y="352" width="260" height="56" rx="8" fill="#fff" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="7 5"/>
+    <text class="t" x="747" y="374">Lightpanda</text>
+    <text class="d" x="747" y="396">light JS render · 10 s</text>
+
+    <rect x="735" y="416" width="260" height="56" rx="8" fill="#fff" stroke="#c2410c" stroke-width="2.5"/>
+    <text class="t" x="747" y="438">Patchright (Chrome)</text>
+    <text class="d" x="747" y="460">settle · scroll · ≤ 45 s · failover</text>
+
+    <rect x="720" y="520" width="290" height="80" rx="12" fill="#d1fae5" stroke="#047857" stroke-width="3.5" stroke-dasharray="9 6"/>
+    <path d="M720 532 a12 12 0 0 1 12 -12 h266 a12 12 0 0 1 12 12 V556 H720 z" fill="#047857"/>
+    <text class="hd" x="865" y="544" text-anchor="middle">CAPSOLVER ENGINE</text>
+    <text class="d" x="736" y="584">Cloudflare solve, then re-fetch</text>
+
+    <rect x="1080" y="60" width="200" height="380" rx="12" fill="#e2e8f0" stroke="#334155" stroke-width="3.5"/>
+    <path d="M1080 72 a12 12 0 0 1 12 -12 h176 a12 12 0 0 1 12 12 V108 H1080 z" fill="#334155"/>
+    <text class="hd" x="1180" y="84" text-anchor="middle">TARGET SITES</text>
+    <text class="hd2" x="1180" y="101" text-anchor="middle">the public web</text>
+    <rect x="1095" y="150" width="170" height="70" rx="8" fill="#fff" stroke="#334155" stroke-width="2.5" stroke-dasharray="7 5"/>
+    <text class="t" x="1107" y="174">Proxy identities</text>
+    <text class="d" x="1107" y="196">4 sticky, per host</text>
+    <text class="m" x="1107" y="213" style="font-size:11.5px">PAGELODE_PROXY_URL</text>
+
+    <rect x="1080" y="500" width="200" height="100" rx="12" fill="#e2e8f0" stroke="#334155" stroke-width="3.5" stroke-dasharray="9 6"/>
+    <path d="M1080 512 a12 12 0 0 1 12 -12 h176 a12 12 0 0 1 12 12 V540 H1080 z" fill="#334155"/>
+    <text class="hd" x="1180" y="526" text-anchor="middle">CAPSOLVER API</text>
+    <text class="d" x="1094" y="566">Cloudflare · reCAPTCHA</text>
+    <text class="d" x="1094" y="586">DataDome</text>
+
+    <rect x="290" y="660" width="420" height="120" rx="12" fill="#fee2e2" stroke="#b91c1c" stroke-width="3.5" stroke-dasharray="9 6"/>
+    <path d="M290 672 a12 12 0 0 1 12 -12 h396 a12 12 0 0 1 12 12 V700 H290 z" fill="#b91c1c"/>
+    <text class="hd" x="500" y="686" text-anchor="middle">POSTGRES (optional)</text>
+    <rect x="306" y="718" width="110" height="44" rx="8" fill="#fff" stroke="#b91c1c" stroke-width="2.5"/>
+    <text class="tag" x="361" y="745" text-anchor="middle">routes</text>
+    <rect x="426" y="718" width="130" height="44" rx="8" fill="#fff" stroke="#b91c1c" stroke-width="2.5"/>
+    <text class="tag" x="491" y="745" text-anchor="middle">clearances</text>
+    <rect x="566" y="718" width="128" height="44" rx="8" fill="#fff" stroke="#b91c1c" stroke-width="2.5"/>
+    <text class="tag" x="630" y="745" text-anchor="middle">River jobs</text>
+
+    <rect x="760" y="660" width="250" height="120" rx="12" fill="#cffafe" stroke="#0e7490" stroke-width="3.5"/>
+    <path d="M760 672 a12 12 0 0 1 12 -12 h226 a12 12 0 0 1 12 12 V700 H760 z" fill="#0e7490"/>
+    <text class="hd" x="885" y="686" text-anchor="middle">BATCH OUTPUT</text>
+    <text class="m" x="776" y="732">pages-*.jsonl.gz</text>
+    <text class="d" x="776" y="756">one /extract result per line</text>
+
+    <path class="flow" d="M205 148 H310" marker-end="url(#ah)"/>
+    <text class="elabel" x="257" y="140" text-anchor="middle">JSON</text>
+
+    <path class="flowd" d="M205 278 H310" marker-end="url(#ah)"/>
+    <text class="elabel" x="257" y="270" text-anchor="middle">no gate</text>
+
+    <path class="flow" d="M205 365 H245 V315 H310" marker-end="url(#ah)"/>
+
+    <path class="flow" d="M460 176 V210" marker-end="url(#ah)"/>
+    <path class="flow" d="M380 330 V350" marker-end="url(#ah)"/>
+    <path class="flow" d="M540 330 V350" marker-end="url(#ah)"/>
+    <path class="flow" d="M460 330 V460" marker-start="url(#ah)" marker-end="url(#ah)"/>
+
+    <path class="flow" d="M610 270 H660"/>
+    <path class="flow" d="M660 148 V570"/>
+    <path class="flow" d="M660 148 H735" marker-end="url(#ah)"/>
+    <path class="flow" d="M660 214 H735" marker-end="url(#ah)"/>
+    <path class="flow" d="M660 380 H735" marker-end="url(#ah)"/>
+    <path class="flow" d="M660 444 H735" marker-end="url(#ah)"/>
+    <path class="flow" d="M660 570 H720" marker-end="url(#ah)"/>
+    <circle class="badge" cx="694" cy="148" r="13"/><text class="bt" x="694" y="153">1</text>
+    <circle class="badge" cx="694" cy="214" r="13"/><text class="bt" x="694" y="219">2</text>
+    <circle class="badge" cx="694" cy="380" r="13"/><text class="bt" x="694" y="385">3</text>
+    <circle class="badge" cx="694" cy="444" r="13"/><text class="bt" x="694" y="449">4</text>
+    <circle class="badge" cx="690" cy="570" r="13"/><text class="bt" x="690" y="575">5</text>
+
+    <path class="flow" d="M1010 157 H1080" marker-end="url(#ah)"/>
+    <path class="flow" d="M1010 387 H1080" marker-end="url(#ah)"/>
+    <text class="elabel" x="1045" y="148" text-anchor="middle">HTTPS</text>
+    <text class="elabel" x="1045" y="378" text-anchor="middle">render</text>
+
+    <path class="flowd" d="M1010 460 H1045 V535 H1080" marker-end="url(#ah)"/>
+    <text class="elabel" x="1052" y="490">captcha</text>
+    <path class="flow" d="M1010 575 H1080" marker-start="url(#ah)" marker-end="url(#ah)"/>
+
+    <path class="flowd" d="M460 530 V660" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <text class="elabel" x="472" y="630">persist</text>
+
+    <path class="flow" d="M100 393 V740 H290" marker-end="url(#ah)"/>
+    <text class="elabel" x="112" y="732">jobs</text>
+    <path class="flow" d="M160 393 V805 H885 V780" marker-end="url(#ah)"/>
+    <text class="elabel" x="172" y="797">results</text>
+  </g>
+</svg>
