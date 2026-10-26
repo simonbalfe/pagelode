@@ -123,10 +123,13 @@ flowchart TD
     TLS -- usable --> Done
     TLS -- dead --> Dead
     TLS -- "blocked, needs_render, retryable, error, or no content" --> P[Browser service: patchright]
+    TLS -- "usable but thin, or a client-rendered app (held)" --> P
 
-    P -- usable --> Done
+    P -- "usable, and longer than any held HTTP content" --> Done
+    P -- "usable but shorter than the held HTTP content" --> Held[Return held HTTP content]
     P -- dead --> Dead
-    P -- error or unusable --> CS
+    P -- "error or unusable, HTTP content held" --> Held
+    P -- "error or unusable, nothing held" --> CS
     CS -- usable --> Done
     CS -- dead --> Dead
     CS -- not configured or unusable --> Failed[Return failed]
@@ -141,14 +144,15 @@ flowchart TD
    - `blocked`, `needs_render`, and `retryable` go to the browser service with the HTTP session.
    - A transport error goes to the browser service.
    - An `accept` result whose content extraction comes back empty also goes to the browser service.
-6. **Browser service.** Content is returned if usable, and `dead` stops the waterfall. Anything else escalates to CapSolver.
-7. **CapSolver.** If it is not configured, or was already tried, the result is `failed`. Otherwise its result is returned if usable, `dead` if dead, and `failed` in every other case.
+   - An `accept` result that may be incomplete is held and the browser service renders the page too. It may be incomplete when it is thin (under 500 readable characters with three or more `script[src]` tags; attempt outcome `thin`) or when the page is a client-rendered app whose components can fill in after load (attempt detail "client-rendered app; comparing with the browser render"). The app markers are `#__NEXT_DATA__`, `#__NUXT_DATA__`, `[data-reactroot]`, `[data-react-root]`, `#__next`, `#__nuxt`, `#root`, `#app`, `react-app`, `react-partial`, `astro-island`, `[ng-version]`, and inline `self.__next_f` or `window.__NUXT__` data. Client-app holding needs a configured browser service.
+6. **Browser service.** Usable content is returned, unless HTTP content is held and is longer than the rendered page's Markdown; then the held HTTP content is returned (patchright attempt detail "rendered page has less content than HTTP; kept HTTP"). `dead` stops the waterfall. Anything else returns the held HTTP content when there is one and otherwise escalates to CapSolver.
+7. **CapSolver.** If it is not configured, was already tried, or HTTP content is held (HTTP was answered, so there is no challenge to solve), CapSolver is skipped and the result is the held content or `failed`. Otherwise its result is returned if usable, `dead` if dead, and `failed` in every other case.
 
 ### Rules
 
 - **Each provider runs at most once per request.**
 - **Browser limit.** Go sends at most `PAGELODE_BROWSER_NODE_SLOTS` renders to each browser service node at once; the service's own queue (`BROWSER_SERVICE_CONCURRENCY`, `BROWSER_SERVICE_MAX_WAITING`) limits it too. Its `429 saturated` reply becomes `fetch.ErrSaturated` in Go and counts as an `error` attempt; an unreachable node set becomes `limit.ErrUnavailable`, and a cancelled context also counts as an `error` attempt. The waterfall then moves on to the next step.
-- **Route learning.** A usable browser result records `patchright` for the hostname, valid for `PAGELODE_ROUTE_TTL`, and records the browser session as the host's clearance. HTTP, replay, and CapSolver successes are not recorded.
+- **Route learning.** A browser result that is returned records `patchright` for the hostname, valid for `PAGELODE_ROUTE_TTL`, and records the browser session as the host's clearance. HTTP, replay, and CapSolver successes are not recorded, and neither is a render that lost to held HTTP content.
 - **Evidence.** Every attempt is recorded with its provider, outcome, status, duration, classification, reason, and render score.
 
 ## Route memory

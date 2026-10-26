@@ -11,7 +11,7 @@
   ],
   "short_blocks": [
     { "label": "Cloudflare interstitial", "pattern": "<title[^>]*>\\s*just\\s+a\\s+moment|checking\\s+(?:your\\s+)?browser", "flags": "i" },
-    { "label": "human verification", "pattern": "please\\s+verify\\s+you\\s+are\\s+human|verifying\\s+(?:that\\s+)?you\\s+are\\s+human", "flags": "i" },
+    { "label": "human verification", "pattern": "please\\s+verify\\s+you\\s+are\\s+human|verifying\\s+(?:that\\s+)?you\\s+are\\s+human|prove\\s+your\\s+humanity", "flags": "i" },
     { "label": "access denial", "pattern": "access\\s+denied|pardon\\s+our\\s+interruption|request\\s+unsuccessful", "flags": "i" },
     { "label": "CAPTCHA challenge", "pattern": "class=[\"'](?:g-recaptcha|h-captcha)[\"']|complete\\s+(?:the\\s+)?captcha", "flags": "i" }
   ],

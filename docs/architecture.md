@@ -187,23 +187,23 @@ Accepted HTML remains in Go for deterministic processing:
 
 1. Parse the document with GoQuery and remove overlays: dialogs, `role="dialog"` and `aria-modal` regions, and cookie-consent containers.
 2. Attempt article extraction with Readeck's Go Readability implementation.
-3. In `auto` mode, compare the article's text with the visible text of the cleaned page body. When the article covers under half of it, the page is a listing, feed, repository, or Q&A page rather than an article, so convert the cleaned body instead. `article` always keeps the article and `full` always converts the body. The cleaned body drops navigation, headers, footers, asides, forms, hidden elements, and small `aria-hidden` decorations; `aria-hidden` regions with 200 or more characters stay because frameworks wrap real content in them.
-4. When the article is smaller than 250 characters, convert the cleaned body.
+3. Build the cleaned page: the body without navigation, asides, scripts, styles, frames, `hidden` elements (except `hidden="until-found"`, which browsers reveal on search), images without alt text, and small `aria-hidden` decorations; `aria-hidden` regions with 200 or more characters stay because frameworks wrap real content in them. Page-level `header` and `footer` elements go, but ones inside or containing `main`, `article`, or `[role=main]` stay, because they carry titles, bylines, and sometimes the whole page. Forms under 500 characters (search, sign-in, newsletter) go; larger forms stay, because some frameworks wrap the whole page in one.
+4. In `auto` mode, return the cleaned page, so tables, captions, references, listings, and sections that Readability discards are kept. Readability's article is returned instead only when the cleaned page is shorter than the article and holds under 80% of its words, which happens when a site puts its content in a region the cleaning removes. `article` always returns the article and `full` always returns the cleaned page. An article under 250 characters counts as no article.
 5. Resolve every link against the page URL and convert tables to Markdown tables.
 6. Add selected JSON-LD and page-description facts.
 7. Collect, normalize, deduplicate, and sort up to 100 same-site links.
 8. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
 
-An HTTP page with fewer than 500 readable characters and three or more `script[src]` tags is treated as an unrendered JavaScript page: the attempt is recorded as `thin` and the page goes to the browser stage. If the browser and CapSolver both fail, the thin HTTP content is returned instead of a failure.
+An HTTP result that may be incomplete is held while the browser renders the page: a thin page (fewer than 500 readable characters and three or more `script[src]` tags, attempt outcome `thin`) or a client-rendered app (React, Next.js, Nuxt, Astro, or Angular markers, or GitHub's `react-app` components). The rendered page is returned when its Markdown is longer; otherwise the held HTTP content is, and so it is when the browser fails. The [routing rules](browser-routing.md#extraction-waterfall) list the markers.
 
 ```mermaid
 flowchart LR
     HTML[Accepted HTML] --> Parse[GoQuery DOM]
-    Parse --> Readability{Readable article?}
-    Readability -- Yes --> Article[Article HTML]
-    Readability -- No --> Clean[Clean body fallback]
-    Article --> Markdown[HTML to Markdown]
-    Clean --> Markdown
+    Parse --> Clean[Cleaned page]
+    Parse --> Readability[Readability article]
+    Clean --> Choose{"auto: cleaned page unless it lost the article"}
+    Readability --> Choose
+    Choose --> Markdown[HTML to Markdown]
     Parse --> Structured[Selected JSON-LD facts]
     Parse --> Links[Same-site links]
     Structured --> Combine[Compose result]

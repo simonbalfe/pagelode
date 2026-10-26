@@ -107,6 +107,9 @@ func (s *Service) ExtractHTTP(ctx context.Context, input string) (Result, error)
 	if done || err != nil {
 		return result, err
 	}
+	if state.provisional != nil && !state.provisional.thin {
+		return provisionalResult(state), nil
+	}
 	return needsBrowserResult(state), nil
 }
 
@@ -181,8 +184,10 @@ func (s *Service) tryPatchright(ctx context.Context, state *runState, session Se
 		return s.tryCapSolver(ctx, state, session)
 	}
 	if result, done := s.resolveDocument(state, document, classification); done {
-		s.routes.Record(state.host, ProviderPatchright)
-		s.clearances.Record(state.host, document.Session)
+		if result.Provider == ProviderPatchright {
+			s.routes.Record(state.host, ProviderPatchright)
+			s.clearances.Record(state.host, document.Session)
+		}
 		return result, nil
 	}
 	if classification.Kind == Dead {
@@ -192,7 +197,7 @@ func (s *Service) tryPatchright(ctx context.Context, state *runState, session Se
 }
 
 func (s *Service) tryCapSolver(ctx context.Context, state *runState, session Session) (Result, error) {
-	if s.capsolver == nil || state.tried[ProviderCapSolver] {
+	if s.capsolver == nil || state.tried[ProviderCapSolver] || state.provisional != nil {
 		return settledFailure(*state, Document{Provider: ProviderCapSolver, Type: ContentUnknown}, "failed"), nil
 	}
 	document, classification, ok := s.attempt(ctx, state, ProviderCapSolver, s.capsolver, session)
@@ -209,10 +214,15 @@ func (s *Service) tryCapSolver(ctx context.Context, state *runState, session Ses
 }
 
 func settledFailure(state runState, document Document, outcome string) Result {
-	if state.thin != nil {
-		return successResult(state, state.thin.document, state.thin.content, state.thin.links, state.thin.title)
+	if state.provisional != nil {
+		return provisionalResult(state)
 	}
 	return failedResult(state, document, outcome)
+}
+
+func provisionalResult(state runState) Result {
+	held := state.provisional
+	return successResult(state, held.document, bounded(held.content, state.maxCharacters), held.links, held.title)
 }
 
 func (s *Service) attempt(ctx context.Context, state *runState, provider Provider, fetcher Fetcher, session Session) (Document, Verdict, bool) {
@@ -259,27 +269,30 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 	case ContentHTML:
 		extracted, err := ExtractHTML(document.HTML, document.FinalURL, state.mode)
 		if err != nil || strings.TrimSpace(extracted.Content) == "" {
-			if last := len(state.attempts) - 1; last >= 0 {
-				state.attempts[last].Outcome = "empty"
-				state.attempts[last].Detail = "no readable content"
-			}
-			return Result{}, false
-		}
-		if document.Provider == ProviderTLS && state.thin == nil && extracted.ReadableCharacters < thinContentCharacters && extracted.ScriptCount >= thinContentScripts {
-			title := document.Title
-			if title == "" {
-				title = extracted.Title
-			}
-			state.thin = &thinContent{document: document, content: bounded(extracted.Content, state.maxCharacters), links: extracted.Links, title: title}
-			if last := len(state.attempts) - 1; last >= 0 {
-				state.attempts[last].Outcome = "thin"
-				state.attempts[last].Detail = fmt.Sprintf("little readable content with %d scripts", extracted.ScriptCount)
-			}
+			state.markLastAttempt("empty", "no readable content")
 			return Result{}, false
 		}
 		title := document.Title
 		if title == "" {
 			title = extracted.Title
+		}
+		if document.Provider == ProviderTLS && state.provisional == nil {
+			held := &provisionalContent{document: document, content: extracted.Content, links: extracted.Links, title: title}
+			if extracted.ReadableCharacters < thinContentCharacters && extracted.ScriptCount >= thinContentScripts {
+				held.thin = true
+				state.provisional = held
+				state.markLastAttempt("thin", fmt.Sprintf("little readable content with %d scripts", extracted.ScriptCount))
+				return Result{}, false
+			}
+			if classification.ClientApp && s.browser != nil {
+				state.provisional = held
+				state.markLastAttempt("ok", "client-rendered app; comparing with the browser render")
+				return Result{}, false
+			}
+		}
+		if document.Provider == ProviderPatchright && state.provisional != nil && len([]rune(extracted.Content)) < len([]rune(state.provisional.content)) {
+			state.markLastAttempt("ok", "rendered page has less content than HTTP; kept HTTP")
+			return provisionalResult(*state), true
 		}
 		return successResult(*state, document, bounded(extracted.Content, state.maxCharacters), extracted.Links, title), true
 	default:
@@ -287,11 +300,12 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 	}
 }
 
-type thinContent struct {
+type provisionalContent struct {
 	document Document
 	content  string
 	links    []string
 	title    string
+	thin     bool
 }
 
 type runState struct {
@@ -303,8 +317,15 @@ type runState struct {
 	capacityErr     error
 	maxCharacters   int
 	mode            Mode
-	thin            *thinContent
+	provisional     *provisionalContent
 	scroll          int
+}
+
+func (r *runState) markLastAttempt(outcome string, detail string) {
+	if last := len(r.attempts) - 1; last >= 0 {
+		r.attempts[last].Outcome = outcome
+		r.attempts[last].Detail = detail
+	}
 }
 
 func newRunState(input string, options Options) (runState, error) {

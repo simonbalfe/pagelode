@@ -108,6 +108,7 @@ func TestExtractHTTPHandsBrowserWorkToTheBrowserStage(t *testing.T) {
 	}{
 		{name: "usable over HTTP", http: usableDocument(ProviderTLS), wantOutcome: "ok", wantHTTP: 1},
 		{name: "javascript shell", http: shell, wantOutcome: OutcomeNeedsBrowser, wantHTTP: 1},
+		{name: "client-rendered app stays in the HTTP stage", http: clientAppDocument(ProviderTLS, 10), wantOutcome: "ok", wantHTTP: 1},
 		{name: "dead page", http: Document{Provider: ProviderTLS, StatusCode: 404, FinalURL: "https://example.com", Type: ContentHTML}, wantOutcome: "dead", wantHTTP: 1},
 		{name: "non-HTML response the browser cannot extract", http: Document{Provider: ProviderTLS, StatusCode: 200, FinalURL: "https://example.com/report.pdf", Type: ContentPDF}, wantOutcome: "failed", wantHTTP: 1},
 		{name: "browser route remembered", http: usableDocument(ProviderTLS), protected: []string{"example.com"}, wantOutcome: OutcomeNeedsBrowser, wantHTTP: 0},
@@ -281,6 +282,62 @@ func TestShortPageWithoutScriptsStaysOnHTTP(t *testing.T) {
 	}
 	if result.Provider != ProviderTLS || browserFetcher.calls != 0 {
 		t.Fatalf("provider = %q, browser calls = %d; want tls and no browser call", result.Provider, browserFetcher.calls)
+	}
+}
+
+func clientAppDocument(provider Provider, paragraphs int) Document {
+	return Document{
+		Provider:   provider,
+		StatusCode: 200,
+		FinalURL:   "https://example.com/",
+		Title:      "Repository",
+		Type:       ContentHTML,
+		HTML:       `<html><head><title>Repository</title></head><body><react-app><main><h1>Repository</h1>` + strings.Repeat(`<p>A file listing row with a name, a commit message, and a date.</p>`, paragraphs) + `</main></react-app></body></html>`,
+	}
+}
+
+func TestClientAppKeepsWhicheverLoaderFoundMoreContent(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name         string
+		browser      Document
+		wantProvider Provider
+		wantRoute    bool
+	}{
+		{name: "browser finds more", browser: clientAppDocument(ProviderPatchright, 40), wantProvider: ProviderPatchright, wantRoute: true},
+		{name: "browser finds less", browser: clientAppDocument(ProviderPatchright, 2), wantProvider: ProviderTLS, wantRoute: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			routes := NewRoutes(time.Hour, nil)
+			browserFetcher := &stubFetcher{document: test.browser}
+			service := NewService(&stubFetcher{document: clientAppDocument(ProviderTLS, 10)}, browserFetcher, nil, routes, NewClearances(time.Hour))
+
+			result, err := service.Extract(context.Background(), "https://example.com", Options{})
+			if err != nil {
+				t.Fatalf("Extract() error = %v", err)
+			}
+			if result.Provider != test.wantProvider || browserFetcher.calls != 1 {
+				t.Errorf("provider = %q with %d browser calls, want %q after one render", result.Provider, browserFetcher.calls, test.wantProvider)
+			}
+			if _, remembered := routes.Preferred("example.com"); remembered != test.wantRoute {
+				t.Errorf("patchright route remembered = %v, want %v", remembered, test.wantRoute)
+			}
+		})
+	}
+}
+
+func TestClientAppHTTPContentSurvivesABrowserFailure(t *testing.T) {
+	t.Parallel()
+	capSolverFetcher := &stubFetcher{document: usableDocument(ProviderCapSolver)}
+	service := testService(&stubFetcher{document: clientAppDocument(ProviderTLS, 10)}, &stubFetcher{err: errors.New("browser unavailable")}, capSolverFetcher, nil)
+
+	result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if result.Outcome != "ok" || result.Provider != ProviderTLS || capSolverFetcher.calls != 0 {
+		t.Errorf("result = outcome %q provider %q with %d CapSolver calls; want the HTTP content and no CapSolver call", result.Outcome, result.Provider, capSolverFetcher.calls)
 	}
 }
 

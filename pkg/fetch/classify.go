@@ -23,13 +23,17 @@ type Verdict struct {
 	Reason      string
 	RenderScore int
 	VisibleText int
+	ClientApp   bool
 }
 
 var (
 	patterns           = MustLoadSignatures()
 	javascriptRequired = regexp.MustCompile(`(?i)enable javascript|javascript (?:is )?required|requires javascript|javascript to run`)
 	domMutation        = regexp.MustCompile(`(?i)(?:appendChild|replaceChildren|insertAdjacentHTML|createElement|document\.write)\s*\(`)
+	streamedAppData    = regexp.MustCompile(`self\.__next_f|window\.__NUXT__`)
 )
+
+const clientAppSelector = "#__NEXT_DATA__,#__NUXT_DATA__,[data-reactroot],[data-react-root],#__next,#__nuxt,#root,#app,react-app,react-partial,astro-island,[ng-version]"
 
 func Classify(document Document) Verdict {
 	if document.StatusCode == 404 || document.StatusCode == 410 {
@@ -125,7 +129,8 @@ func Classify(document Document) Verdict {
 	if score >= 10 {
 		return Verdict{Kind: NeedsRender, Reason: strings.Join(reasons, "; "), RenderScore: score, VisibleText: visibleLength}
 	}
-	return Verdict{Kind: Accept, Reason: "usable HTML", RenderScore: score, VisibleText: visibleLength}
+	clientApp := parsed.Find(clientAppSelector).Length() > 0 || streamedAppData.MatchString(parsed.Find("script:not([src])").Text())
+	return Verdict{Kind: Accept, Reason: "usable HTML", RenderScore: score, VisibleText: visibleLength, ClientApp: clientApp}
 }
 
 func challengeSignal(document Document) (string, bool) {
