@@ -189,7 +189,7 @@ func defineExtractFlags(flags *flag.FlagSet) extractFlags {
 	defined := extractFlags{
 		json:     flags.Bool("json", false, "print the complete JSON result"),
 		maxChars: flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
-		mode:     flags.String("mode", string(fetch.ModeAuto), "content to keep: auto, article (main article only), or full (whole page)"),
+		mode:     flags.String("mode", string(fetch.ModeAuto), "content to keep: auto (whole cleaned page, article if cleaning lost it), article (main article only), or full (whole cleaned page)"),
 		scroll:   flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
 	}
 	flags.BoolVar(defined.json, "j", false, "print the complete JSON result")

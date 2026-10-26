@@ -29,20 +29,73 @@ func repeated(sentence string, count int) string {
 	return strings.Repeat(sentence+" ", count)
 }
 
-func TestAutoModeKeepsAnArticleThatDominatesThePage(t *testing.T) {
+func TestAutoModeKeepsContentOutsideTheReadableArticle(t *testing.T) {
 	t.Parallel()
 
-	raw := `<html><body><nav>Site menu</nav><article><h1>Deep dive</h1><p>` + repeated("The article body carries nearly all of the text on this page.", 30) + `</p></article><aside>Related links</aside></body></html>`
+	raw := `<html><body><nav>Site menu</nav><main><article><h1>Deep dive</h1><p>` + repeated("The article body carries most of the text on this page.", 30) + `</p></article><figure><figcaption>Harbour at dawn, photographed in 1911</figcaption></figure><ol class="references"><li>Smith, Harbour Records, 1912</li></ol></main><aside>Related links</aside></body></html>`
 	auto, err := ExtractHTML(raw, "https://example.com/post", ModeAuto)
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
+	}
+	for _, want := range []string{"Deep dive", "most of the text", "Harbour at dawn", "Harbour Records"} {
+		if !strings.Contains(auto.Content, want) {
+			t.Errorf("auto content lost %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Site menu", "Related links"} {
+		if strings.Contains(auto.Content, unwanted) {
+			t.Errorf("auto content kept boilerplate %q", unwanted)
+		}
 	}
 	article, err := ExtractHTML(raw, "https://example.com/post", ModeArticle)
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
-	if auto.Content != article.Content {
-		t.Errorf("auto content differs from article content:\nauto: %q\narticle: %q", auto.Content, article.Content)
+	if strings.Contains(article.Content, "Harbour Records") {
+		t.Errorf("article mode kept the references; the fixture no longer exercises content Readability drops")
+	}
+}
+
+func TestAutoModeFallsBackToTheArticleWhenCleaningRemovesIt(t *testing.T) {
+	t.Parallel()
+
+	raw := `<html><body><header><h1>Local encyclopedia</h1><p>` + repeated("The whole introduction lives inside the page header on this site.", 8) + `</p></header><div><p>Short note.</p></div></body></html>`
+	auto, err := ExtractHTML(raw, "https://example.com/", ModeAuto)
+	if err != nil {
+		t.Fatalf("ExtractHTML() error = %v", err)
+	}
+	if !strings.Contains(auto.Content, "inside the page header") {
+		t.Errorf("auto content lost the article that cleaning removed: %q", auto.Content)
+	}
+}
+
+func TestCleanedPageKeepsContentThatOnlyLooksLikeChrome(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		body     string
+		want     string
+		unwanted string
+	}{
+		{name: "article header", body: `<header>Site banner</header><article><header><h1>Story title</h1><p>By A. Writer</p></header><p>Story text.</p></article>`, want: "By A. Writer", unwanted: "Site banner"},
+		{name: "page-wrapping form", body: `<form action="/postback"><div>` + repeated("Server-rendered page content wrapped in one form element.", 12) + `</div></form><form><input name="q"><button>Search</button></form>`, want: "Server-rendered page content", unwanted: "Search"},
+		{name: "collapsed section", body: `<main><div hidden="until-found">Collapsed but searchable section</div><div hidden>Template copy</div></main>`, want: "Collapsed but searchable section", unwanted: "Template copy"},
+		{name: "described image", body: `<main><p>Gallery</p><img src="/a.jpg" alt="Lighthouse at dusk"><img src="/pixel.gif"></main>`, want: "Lighthouse at dusk", unwanted: "pixel.gif"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			result, err := ExtractHTML(`<html><body>`+test.body+`</body></html>`, "https://example.com/", ModeFull)
+			if err != nil {
+				t.Fatalf("ExtractHTML() error = %v", err)
+			}
+			if !strings.Contains(result.Content, test.want) {
+				t.Errorf("content lost %q: %q", test.want, result.Content)
+			}
+			if strings.Contains(result.Content, test.unwanted) {
+				t.Errorf("content kept %q: %q", test.unwanted, result.Content)
+			}
+		})
 	}
 }
 

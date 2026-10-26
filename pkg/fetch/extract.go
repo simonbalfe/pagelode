@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 
 	"codeberg.org/readeck/go-readability/v2"
 	"github.com/JohannesKaufmann/html-to-markdown"
@@ -16,8 +17,9 @@ import (
 
 const (
 	minimumArticleCharacters = 250
-	minimumArticleCoverage   = 0.5
+	minimumArticleRetention  = 0.8
 	decorativeCharacters     = 200
+	boilerplateFormChars     = 500
 	maximumLinks             = 100
 	maximumStructuredChars   = 2_500
 )
@@ -87,44 +89,69 @@ func bodyMarkdown(document *goquery.Document, baseURL *url.URL, mode Mode) (stri
 	if mode == ModeFull {
 		return fullMarkdown(document, baseURL)
 	}
-	article, articleCharacters := readabilityMarkdown(document, baseURL)
+	article, articleText := readabilityMarkdown(document, baseURL)
 	if article == "" {
 		return fullMarkdown(document, baseURL)
 	}
-	if mode == ModeAuto && float64(articleCharacters) < minimumArticleCoverage*float64(visibleCharacters(cleanedBody(document))) {
-		full, err := fullMarkdown(document, baseURL)
-		if err != nil {
-			return "", err
-		}
-		if full != "" {
-			return full, nil
-		}
+	if mode == ModeArticle {
+		return article, nil
 	}
-	return article, nil
+	full, err := fullMarkdown(document, baseURL)
+	if err != nil {
+		return "", err
+	}
+	if len(full) < len(article) && retained(articleText, full) < minimumArticleRetention {
+		return article, nil
+	}
+	return full, nil
 }
 
-func readabilityMarkdown(document *goquery.Document, baseURL *url.URL) (string, int) {
+func retained(text string, within string) float64 {
+	available := make(map[string]struct{})
+	for _, word := range tokens(within) {
+		available[word] = struct{}{}
+	}
+	words := tokens(text)
+	if len(words) == 0 {
+		return 1
+	}
+	found := 0
+	for _, word := range words {
+		if _, ok := available[word]; ok {
+			found++
+		}
+	}
+	return float64(found) / float64(len(words))
+}
+
+func tokens(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+func readabilityMarkdown(document *goquery.Document, baseURL *url.URL) (string, string) {
 	article, err := readability.FromDocument(document.Nodes[0], baseURL)
 	if err != nil || article.Node == nil {
-		return "", 0
+		return "", ""
 	}
 	var text bytes.Buffer
 	if err := article.RenderText(&text); err != nil {
-		return "", 0
+		return "", ""
 	}
-	characters := len([]rune(normalized(text.String())))
-	if characters < minimumArticleCharacters {
-		return "", 0
+	plain := normalized(text.String())
+	if len([]rune(plain)) < minimumArticleCharacters {
+		return "", ""
 	}
 	var readableHTML bytes.Buffer
 	if err := article.RenderHTML(&readableHTML); err != nil {
-		return "", 0
+		return "", ""
 	}
 	markdown, err := newConverter(baseURL).ConvertString(readableHTML.String())
 	if err != nil {
-		return "", 0
+		return "", ""
 	}
-	return tidy(markdown), characters
+	return tidy(markdown), plain
 }
 
 func removeOverlays(document *goquery.Document) {
@@ -134,8 +161,19 @@ func removeOverlays(document *goquery.Document) {
 
 func cleanedBody(document *goquery.Document) *goquery.Selection {
 	selection := document.Find("body").First().Clone()
-	selection.Find("nav,footer,header,aside,script,style,form,iframe,noscript,svg,link,meta,img").Remove()
-	selection.Find("[hidden]").Remove()
+	selection.Find("script,style,iframe,noscript,svg,link,meta,nav,aside").Remove()
+	selection.Find("img:not([alt]),img[alt='']").Remove()
+	selection.Find("[hidden]:not([hidden=until-found])").Remove()
+	selection.Find("header,footer").Each(func(_ int, region *goquery.Selection) {
+		if region.Closest("article,main,[role=main]").Length() == 0 && region.Find("article,main,[role=main]").Length() == 0 {
+			region.Remove()
+		}
+	})
+	selection.Find("form").Each(func(_ int, form *goquery.Selection) {
+		if visibleCharacters(form) < boilerplateFormChars {
+			form.Remove()
+		}
+	})
 	selection.Find("[aria-hidden=true]").Each(func(_ int, hidden *goquery.Selection) {
 		if visibleCharacters(hidden) < decorativeCharacters {
 			hidden.Remove()
