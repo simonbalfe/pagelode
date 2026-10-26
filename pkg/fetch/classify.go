@@ -21,6 +21,7 @@ const (
 type Verdict struct {
 	Kind        Kind
 	Reason      string
+	Vendor      string
 	RenderScore int
 	VisibleText int
 	ClientApp   bool
@@ -36,11 +37,19 @@ var (
 const clientAppSelector = "#__NEXT_DATA__,#__NUXT_DATA__,[data-reactroot],[data-react-root],#__next,#__nuxt,#root,#app,react-app,react-partial,astro-island,[ng-version]"
 
 func Classify(document Document) Verdict {
+	verdict := classify(document)
+	if verdict.Kind == Blocked && verdict.Vendor == "" {
+		verdict.Vendor = DetectAntiBot(document)
+	}
+	return verdict
+}
+
+func classify(document Document) Verdict {
 	if document.StatusCode == 404 || document.StatusCode == 410 {
 		return Verdict{Kind: Dead, Reason: fmt.Sprintf("HTTP %d", document.StatusCode)}
 	}
-	if reason, ok := challengeSignal(document); ok {
-		return Verdict{Kind: Blocked, Reason: reason}
+	if reason, vendor, ok := challengeSignal(document); ok {
+		return Verdict{Kind: Blocked, Reason: reason, Vendor: vendor}
 	}
 	if document.Type != ContentHTML {
 		if document.StatusCode >= 500 {
@@ -52,7 +61,7 @@ func Classify(document Document) Verdict {
 	html := document.HTML
 	for _, candidate := range patterns.Blocks {
 		if candidate.Value.MatchString(first(html, 500_000)) {
-			return Verdict{Kind: Blocked, Reason: candidate.Label}
+			return Verdict{Kind: Blocked, Reason: candidate.Label, Vendor: candidate.Vendor}
 		}
 	}
 	if document.StatusCode == 401 || document.StatusCode == 403 || document.StatusCode == 429 || document.StatusCode == 503 || document.StatusCode >= 520 && document.StatusCode <= 530 {
@@ -85,7 +94,7 @@ func Classify(document Document) Verdict {
 	if visibleLength < 2_500 {
 		for _, candidate := range patterns.ShortBlocks {
 			if candidate.Value.MatchString(signalText) {
-				return Verdict{Kind: Blocked, Reason: candidate.Label, VisibleText: visibleLength}
+				return Verdict{Kind: Blocked, Reason: candidate.Label, Vendor: candidate.Vendor, VisibleText: visibleLength}
 			}
 		}
 	}
@@ -152,33 +161,26 @@ func deadTitle(document Document, parsed *goquery.Document) (string, bool) {
 	return "", false
 }
 
-func challengeSignal(document Document) (string, bool) {
+func challengeSignal(document Document) (string, string, bool) {
 	if document.Challenge != nil {
-		return fmt.Sprintf("%s challenge remained after browser settling", document.Challenge.Vendor), true
+		return fmt.Sprintf("%s challenge remained after browser settling", document.Challenge.Vendor), string(document.Challenge.Vendor), true
 	}
 	for _, header := range patterns.ChallengeHeaders {
 		if strings.Contains(strings.ToLower(headerValue(document.Headers, header.Name)), header.Value) {
-			return header.Label, true
+			return header.Label, header.Vendor, true
 		}
 	}
 	for _, marker := range patterns.ChallengeURLs {
 		if strings.Contains(document.FinalURL, marker) {
-			return "challenge URL " + marker, true
+			return "challenge URL " + marker, "", true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 func headerValue(headers map[string]string, name string) string {
-	if value, ok := headers[name]; ok {
-		return value
-	}
-	for key, value := range headers {
-		if strings.EqualFold(key, name) {
-			return value
-		}
-	}
-	return ""
+	value, _ := headerLookup(headers, name)
+	return value
 }
 
 func emptyApplicationRoot(document *goquery.Document) bool {

@@ -208,6 +208,61 @@ func TestFailedExtractionSkipsTheBrowserOnRejectedCertificatesAndNamesTheLastEng
 	}
 }
 
+type vendorSolver struct {
+	stubFetcher
+	vendors []string
+}
+
+func (v *vendorSolver) Solves(vendor string) bool {
+	for _, supported := range v.vendors {
+		if supported == vendor {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAntiBotVendorDecidesWhenCapSolverRuns(t *testing.T) {
+	t.Parallel()
+	dataDome := Document{Provider: ProviderTLS, StatusCode: 403, FinalURL: "https://example.com", Type: ContentHTML,
+		HTML: `<html><body><script>var dd={'rt':'c','t':'fe'}</script><script src="https://ct.captcha-delivery.com/c.js"></script></body></html>`}
+	imperva := Document{Provider: ProviderTLS, StatusCode: 200, FinalURL: "https://example.com", Type: ContentHTML,
+		HTML: `<html><body><iframe src="/_Incapsula_Resource?SWUDNSAI=31&incident_id=1"></iframe></body></html>`}
+	for _, test := range []struct {
+		name          string
+		http          Document
+		solver        Document
+		wantProvider  Provider
+		wantChrome    int
+		wantCapSolver int
+	}{
+		{name: "DataDome is solved before Chrome", http: dataDome, solver: usableDocument(ProviderCapSolver), wantProvider: ProviderCapSolver, wantChrome: 0, wantCapSolver: 1},
+		{name: "a failed DataDome solve still tries Chrome", http: dataDome, solver: dataDome, wantProvider: ProviderPatchright, wantChrome: 1, wantCapSolver: 1},
+		{name: "Imperva never reaches CapSolver", http: imperva, solver: usableDocument(ProviderCapSolver), wantProvider: ProviderPatchright, wantChrome: 1, wantCapSolver: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			chrome := &stubFetcher{document: imperva}
+			if test.wantProvider == ProviderPatchright {
+				chrome = &stubFetcher{document: usableDocument(ProviderPatchright)}
+			}
+			solver := &vendorSolver{stubFetcher: stubFetcher{document: test.solver}, vendors: []string{VendorCloudflare, VendorDataDome}}
+			service := testService(&stubFetcher{document: test.http}, chrome, solver, nil)
+
+			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
+			if err != nil {
+				t.Fatalf("Extract() error = %v", err)
+			}
+			if result.Provider != test.wantProvider || chrome.calls != test.wantChrome || solver.calls != test.wantCapSolver {
+				t.Errorf("provider %q with chrome:%d capsolver:%d calls, want %q with chrome:%d capsolver:%d", result.Provider, chrome.calls, solver.calls, test.wantProvider, test.wantChrome, test.wantCapSolver)
+			}
+			if got := result.Attempts[0].AntiBot; got == "" {
+				t.Errorf("first attempt antiBot is empty, want the vendor")
+			}
+		})
+	}
+}
+
 func testService(httpFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, protected []string) *Service {
 	return NewService(httpFetcher, nil, browserFetcher, capSolverFetcher, NewRoutes(time.Hour, protected), NewClearances(time.Hour))
 }

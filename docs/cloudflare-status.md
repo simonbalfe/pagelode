@@ -56,6 +56,8 @@ Before the locale and timezone override was removed, Patchright failed every run
 
 CapSolver returned a `cf_clearance` cookie on every task, but Cloudflare accepted it on only 1 of 9 replays (5 October 2026, solved page loaded in the former browser tier). Using the same sticky IP, the exact solved user agent, and a Chrome TLS fingerprint did not change that. The fallback is unreliable and should not be relied on when Patchright can pass.
 
+On 26 October 2026, with the solved page fetched over tls-client, `AntiCloudflareTask` solved 0 of 10 Cloudflare challenges from the Common Crawl sample through an Evomi GB mobile proxy (8 "Captcha solve failed", 2 "proxy timeout or other issues"). The challenged sites were mostly university DSpace repositories. CapSolver stays the last step for Cloudflare, after Chrome.
+
 CapSolver rejects proxies it cannot authenticate before solving. It requires a sticky proxy with a username and password.
 
 ## Known gaps

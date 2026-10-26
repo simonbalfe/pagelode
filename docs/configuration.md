@@ -119,6 +119,10 @@ The browser service receives only concrete proxy URLs and rejects any containing
 
 `PAGELODE_CAPSOLVER_PROXY_URL` sets a separate proxy for the CapSolver fallback only. If it is unset, CapSolver uses `PAGELODE_PROXY_URL`. CapSolver needs a sticky proxy with a username and password, because its clearance cookie is bound to the IP that solved the challenge. Its session is filled with a random ID once per process. PageLode fetches the challenge and the solved page over the HTTP client through that same proxy.
 
+CapSolver must be able to log in to that proxy from its own servers, and it rejects proxy hosts that resolve to changing IPs, so PageLode resolves the host once at start. On 26 October 2026 CapSolver accepted Evomi's mobile gateway (`mp.evomi.com`) and answered `proxy authentication failed` for Evomi's core residential gateway with the same kind of credentials, so point `PAGELODE_CAPSOLVER_PROXY_URL` at a gateway CapSolver accepts even when `PAGELODE_PROXY_URL` uses another.
+
+Run scraping without a consumer VPN in front of the machine. Through Cloudflare WARP every request left from a Cloudflare address, which Imperva and DataDome block; the same pages loaded through a residential or mobile proxy.
+
 ## Passing Cloudflare challenges
 
 Patchright passes Cloudflare's standard challenge page without CapSolver when all of these hold:

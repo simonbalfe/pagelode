@@ -36,7 +36,7 @@ Extraction and email loading use the same classifier (`fetch.Classify`) and rout
 | `tls` | `bogdanfinn/tls-client` with a Chrome TLS profile | Cheapest | Tried unless a route is remembered |
 | `lightpanda` | [Lightpanda](browser-service.md#lightpanda) in the browser service (`engine: "lightpanda"`), one short-lived process per render | Low | JavaScript shells and incomplete HTTP pages, before Chrome; never blocked pages |
 | `patchright` | Patchright in the browser service, called over HTTP by `browser` through the challenge `Solver` (`browser.Solver`), which solves Google `/sorry` and DataDome challenges reported by the service when `CAPSOLVER_API_KEY` is set | High | JavaScript shells, challenge pages, protected domains, and every other HTTP failure |
-| `capsolver` | CapSolver `AntiCloudflareTask`, then tls-client fetches the solved page through the same sticky proxy | Highest | Optional last resort; needs `CAPSOLVER_API_KEY` and a sticky authenticated proxy |
+| `capsolver` | CapSolver from the HTTP response: `DatadomeSliderTask` for a DataDome captcha or device check, `AntiCloudflareTask` for a Cloudflare challenge; tls-client then fetches the page with the solved cookie through the same sticky proxy | Highest | Optional; runs only for vendors it can solve (see [anti-bot vendors](#anti-bot-vendors)). Needs `CAPSOLVER_API_KEY` and a sticky authenticated proxy that CapSolver can log in to |
 
 The cookies and user agent from the HTTP attempt are passed to each browser fallback. HTTP uses the current browser identity's proxy, so both share one exit IP; see [identities and rotation](browser-service.md#identities-and-rotation).
 
@@ -65,6 +65,23 @@ The cookies and user agent from the HTTP attempt are passed to each browser fall
 
 Challenge signal reasons are "<vendor> challenge remained after browser settling", "Cloudflare challenge header", and "challenge URL __cf_chl_". HTTP documents carry response headers; browser documents carry the last main-frame document's headers.
 
+### Anti-bot vendors
+
+Every attempt records the anti-bot vendor in `antiBot`, so failures can be grouped by vendor and CapSolver runs only where it can help. A `blocked` verdict takes the vendor of the signature that matched (`vendor` in `pkg/fetch/signatures.json`). Otherwise `fetch.DetectAntiBot` names the vendor from response headers and cookies (`anti_bot` in the same file), which also labels pages that are protected but loaded:
+
+| Vendor | Headers | Cookie name prefixes |
+|---|---|---|
+| `cloudflare` | `cf-ray`, `cf-mitigated` | `__cf_bm`, `cf_clearance` |
+| `datadome` | `x-datadome`, `x-dd-b` | `datadome` |
+| `imperva` | `x-iinfo` | `incap_ses_`, `visid_incap_`, `reese84` |
+| `akamai` | `akamai-grn` | `_abck`, `bm_sz`, `ak_bmsc` |
+| `perimeterx` | | `_px3`, `_pxhd`, `_pxvid` |
+| `aws-waf` | `x-amzn-waf-action` | `aws-waf-token` |
+| `sucuri` | `x-sucuri-id`, `x-sucuri-block` | |
+| `kasada` | `x-kpsdk-ct` | |
+
+A vendor name alone never blocks a page: most protected pages load normally. Only a challenge or block signature, or a blocking status, makes the result `blocked`.
+
 Visible text is the `<body>` text with `script`, `style`, `noscript`, `svg`, and `template` removed and whitespace collapsed. It is measured in Unicode characters.
 
 ### High-confidence block signatures
@@ -76,7 +93,7 @@ Visible text is the `<body>` text with `script`, `style`, `noscript`, `svg`, and
 | Akamai reference block | `Reference #<n>.<hex>.<n>.<hex>` |
 | PerimeterX challenge | `window._pxAppId =` or `captcha.px-cdn.net` |
 | DataDome challenge | `captcha-delivery.com` |
-| Imperva challenge | `_Incapsula_Resource` or `Incapsula incident ID` |
+| Imperva challenge | The block page's `_Incapsula_Resource?SWUDNSAI=` or `?CWUDNSAI=` frame, or `Incapsula incident ID`. The `_Incapsula_Resource?SWJIYLWA=` tracking script is on every page of an Imperva site, so it is not a block on its own; on the 10,000-URL run it marked 8 normal pages as blocked |
 | Google JavaScript wall | `emsg=SG_REL` query parameter |
 | Sucuri firewall | `Sucuri WebSite Firewall` |
 | Anubis challenge | `id="anubis_challenge"`, or the title `Making sure you're not a bot` |
@@ -92,6 +109,7 @@ These patterns are checked only when the page has under 2,500 visible characters
 | Access denial | `access denied`, `pardon our interruption`, or `request unsuccessful` |
 | CAPTCHA challenge | `class="g-recaptcha"`, `class="h-captcha"`, or `complete the captcha` |
 | LiteSpeed bot verification | `id="lsrecaptcha-form"`, or `verifying that you are not a robot` |
+| Imperva JavaScript challenge | An empty page whose only content is the `_Incapsula_Resource?SWJIYLWA=` script |
 
 All patterns are case-insensitive.
 
@@ -140,6 +158,9 @@ flowchart TD
     TLS -- usable --> Done
     TLS -- dead --> Dead
     TLS -- "certificate rejected" --> Failed
+    TLS -- "DataDome challenge" --> CSF[CapSolver first]
+    CSF -- usable --> Done
+    CSF -- "not usable" --> P
     TLS -- "blocked, retryable, or other error" --> P[Browser service: patchright]
     TLS -- "needs_render, no content, thin, or a client-rendered app (held)" --> LP[Browser service: lightpanda]
 
@@ -164,14 +185,21 @@ flowchart TD
 4. **Usable content.** The result is `accept` and content extraction produced something. For text, the body must not be blank. For a PDF, the text extracted from it must not be blank; a scanned PDF without a text layer has none. For HTML, `extract.HTML` must return non-blank Markdown. Any other content type is not usable.
 5. **Routing from the HTTP result.**
    - `dead` stops the waterfall.
-   - `blocked` and `retryable` go to Chrome (`patchright`) with the HTTP session.
+   - A DataDome challenge goes to CapSolver first when it is configured, and to Chrome if that fails. Chrome cannot pass a DataDome captcha on its own, and solving it in the browser needs a user agent CapSolver accepts.
+   - Other `blocked` and `retryable` results go to Chrome (`patchright`) with the HTTP session.
    - A certificate the HTTP client rejects (unknown authority, wrong host name, or expired) ends the waterfall as `failed`; Chrome rejects the same certificates. Every other transport error goes to Chrome.
    - `needs_render` goes to Lightpanda first.
    - An `accept` result whose content extraction comes back empty also goes to Lightpanda first.
    - An `accept` result that may be incomplete is held and rendered too, by Lightpanda first. It may be incomplete when it is thin (under 500 readable characters with three or more `script[src]` tags; attempt outcome `thin`) or when the page is a client-rendered app whose components can fill in after load (attempt detail "client-rendered app; comparing with the browser render"). The app markers are `#__NEXT_DATA__`, `#__NUXT_DATA__`, `[data-reactroot]`, `[data-react-root]`, `#__next`, `#__nuxt`, `#root`, `#app`, `react-app`, `react-partial`, `astro-island`, `[ng-version]`, and inline `self.__next_f` or `window.__NUXT__` data. Client-app holding needs a configured browser service.
 6. **Lightpanda.** Skipped when `PAGELODE_LIGHTPANDA_TIMEOUT_MS` is `0`. Its HTML is classified like an HTTP page, so a shell it could not fill in is still `needs_render`. `dead` stops the waterfall. Usable content is returned when it is not thin and outweighs any held HTTP content (see the next rule). When a held client-app page is not outweighed, the held HTTP content is returned without Chrome (attempt detail "rendered page adds no meaningful content to HTTP; kept HTTP"). When a held thin page is not outweighed, Chrome renders it (attempt detail "rendered page has no more content than HTTP; trying Chrome"). Everything else, including errors, timeouts, and `blocked`, goes on to Chrome with the original HTTP session. A Lightpanda result records no route and no clearance.
 7. **Chrome.** Usable content is returned when it outweighs any held HTTP content; otherwise the held HTTP content is returned (patchright attempt detail "rendered page adds no meaningful content to HTTP; kept HTTP"). `dead` stops the waterfall. Anything else returns the held HTTP content when there is one and otherwise escalates to CapSolver.
-8. **CapSolver.** If it is not configured, was already tried, or HTTP content is held (HTTP was answered, so there is no challenge to solve), CapSolver is skipped and the result is the held content or `failed`. Otherwise its result is returned if usable, `dead` if dead, and `failed` in every other case. A `failed` result names the last engine that ran as its `provider`.
+8. **CapSolver.** Skipped when it is not configured, was already tried, HTTP content is held (HTTP was answered, so there is no challenge to solve), or the page's anti-bot vendor is one CapSolver cannot solve (only `datadome` and `cloudflare` are). Otherwise it fetches the page again through its own proxy and only pays for a solve when that fetch is challenged:
+   - no challenge on the solver's IP: the page is returned as fetched, with no solve;
+   - DataDome captcha or device check: the captcha URL is built from the page's `dd` configuration and solved with `DatadomeSliderTask`; `t=bv` means DataDome has banned the IP and is not sent;
+   - Cloudflare challenge page (`/cdn-cgi/challenge-platform/`): solved with `AntiCloudflareTask`; a Cloudflare firewall block (error 1020 and similar) has no challenge and is not sent;
+   - anything else fails without calling CapSolver.
+
+   Its result is returned if usable, `dead` if dead, and `failed` in every other case. A `failed` result names the last engine that ran as its `provider`.
 
 ### Rules
 
@@ -180,7 +208,8 @@ flowchart TD
 - **Browser limits.** Go sends at most `PAGELODE_BROWSER_NODE_SLOTS` Chrome renders and, separately, `PAGELODE_LIGHTPANDA_NODE_SLOTS` Lightpanda renders to each browser service node at once, so cheap Lightpanda renders never wait behind slow Chrome renders. The service queues each engine separately too (`BROWSER_SERVICE_CONCURRENCY` for Chrome, `BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY` for Lightpanda, `BROWSER_SERVICE_MAX_WAITING` for each queue). Its `429 saturated` reply becomes `fetch.ErrSaturated` in Go and counts as an `error` attempt; an unreachable node set becomes `limit.ErrUnavailable`, and a cancelled context also counts as an `error` attempt. The waterfall then moves on to the next step.
 - **Route learning.** A Chrome result that is returned records `patchright` for the hostname, valid for `PAGELODE_ROUTE_TTL`, and records the browser session as the host's clearance. HTTP, replay, Lightpanda, and CapSolver successes are not recorded, and neither is a render that lost to held HTTP content.
 - **Batch and other loaders.** `extract batch` hands pages to its browser stage without the HTTP verdict, so that stage renders with Chrome directly. Email finding, discovery, `map`, and Google search also use Chrome only.
-- **Evidence.** Every attempt is recorded with its provider, outcome, status, duration, classification, reason, and render score.
+- **Evidence.** Every attempt is recorded with its provider, outcome, status, duration, classification, reason, render score, and anti-bot vendor (`antiBot`).
+- **CapSolver measurements** (26 October 2026, Evomi GB proxies): `AntiCloudflareTask` solved 0 of 10 Cloudflare challenges, so Cloudflare stays Chrome-first. CapSolver could not log in to Evomi's core residential gateway (`proxy authentication failed`) but accepted Evomi mobile. A live DataDome challenge could not be produced through a proxy CapSolver accepts, so the DataDome path is covered by tests only. Imperva (`AntiImpervaTaskProxyless`) returned a token that the site still answered with 403, so Imperva is not sent to CapSolver.
 
 ## Route memory
 

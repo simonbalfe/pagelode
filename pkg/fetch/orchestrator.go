@@ -56,6 +56,11 @@ type Attempt struct {
 	Detail         string   `json:"detail,omitempty"`
 	Classification string   `json:"classification,omitempty"`
 	RenderScore    int      `json:"renderScore,omitempty"`
+	AntiBot        string   `json:"antiBot,omitempty"`
+}
+
+type ChallengeSolver interface {
+	Solves(vendor string) bool
 }
 
 type Result struct {
@@ -100,6 +105,9 @@ func (s *Service) Extract(ctx context.Context, input string, options Options) (R
 		return result, err
 	}
 	if result, done := s.tryLightpanda(ctx, &state, session); done {
+		return result, nil
+	}
+	if result, done := s.trySolverFirst(ctx, &state, session); done {
 		return result, nil
 	}
 	return s.tryPatchright(ctx, &state, session)
@@ -223,8 +231,33 @@ func (s *Service) tryPatchright(ctx context.Context, state *runState, session Se
 	return s.tryCapSolver(ctx, state, document.Session)
 }
 
+func (s *Service) trySolverFirst(ctx context.Context, state *runState, session Session) (Result, bool) {
+	if state.vendor != VendorDataDome || !s.solves(state.vendor) {
+		return Result{}, false
+	}
+	document, classification, ok := s.attempt(ctx, state, ProviderCapSolver, s.capsolver, session)
+	if !ok {
+		return Result{}, false
+	}
+	if result, done := s.resolveDocument(state, document, classification); done {
+		return result, true
+	}
+	if classification.Kind == Dead {
+		return failedResult(*state, document, "dead"), true
+	}
+	return Result{}, false
+}
+
+func (s *Service) solves(vendor string) bool {
+	if s.capsolver == nil {
+		return false
+	}
+	solver, ok := s.capsolver.(ChallengeSolver)
+	return !ok || solver.Solves(vendor)
+}
+
 func (s *Service) tryCapSolver(ctx context.Context, state *runState, session Session) (Result, error) {
-	if s.capsolver == nil || state.tried[ProviderCapSolver] || state.provisional != nil {
+	if s.capsolver == nil || state.tried[ProviderCapSolver] || state.provisional != nil || state.vendor != "" && !s.solves(state.vendor) {
 		return settledFailure(*state, state.last, "failed"), nil
 	}
 	document, classification, ok := s.attempt(ctx, state, ProviderCapSolver, s.capsolver, session)
@@ -272,6 +305,13 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 	document.Provider = provider
 	state.last = document
 	classification := Classify(document)
+	if classification.Kind == Blocked && classification.Vendor != "" {
+		state.vendor = classification.Vendor
+	}
+	antiBot := classification.Vendor
+	if antiBot == "" {
+		antiBot = DetectAntiBot(document)
+	}
 	outcome := string(classification.Kind)
 	if classification.Kind == Accept {
 		outcome = "ok"
@@ -284,6 +324,7 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 		Detail:         classification.Reason,
 		Classification: string(classification.Kind),
 		RenderScore:    classification.RenderScore,
+		AntiBot:        antiBot,
 	})
 	return document, classification, true
 }
@@ -370,6 +411,7 @@ type runState struct {
 	tried               map[Provider]bool
 	attempts            []Attempt
 	last                Document
+	vendor              string
 	deferOnCapacity     bool
 	capacityErr         error
 	certificateRejected bool

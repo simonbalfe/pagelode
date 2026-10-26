@@ -88,6 +88,21 @@ func TestDocument(t *testing.T) {
 			doc:  Document{StatusCode: 200, Type: ContentHTML, HTML: "<html><title>Used Trucks for Sale in Weatherford, TX</title><body><main><p>" + strings.Repeat("A truck with low miles. ", 30) + "</p></main></body></html>"},
 			want: Accept,
 		},
+		{
+			name: "Imperva tracking script on a normal page",
+			doc:  Document{StatusCode: 200, Type: ContentHTML, HTML: "<html><title>Governance</title><body><main><p>" + strings.Repeat("Board members and reports. ", 30) + `</p></main><script type="text/javascript" src="/_Incapsula_Resource?SWJIYLWA=719d34d31c8e3a6e6fffd425f7e032f3&ns=1&cb=1" async></script></body></html>`},
+			want: Accept,
+		},
+		{
+			name: "Imperva JavaScript challenge page",
+			doc:  Document{StatusCode: 200, Type: ContentHTML, HTML: `<html> <head> <META NAME="robots" CONTENT="noindex,nofollow"> <script src="/_Incapsula_Resource?SWJIYLWA=5074a744e2e3d891814e9a2dace20bd4,719d34d31c8e3a6e6fffd425f7e032f3"> </script> <body> </body></html>`},
+			want: Blocked,
+		},
+		{
+			name: "Imperva block page",
+			doc:  Document{StatusCode: 200, Type: ContentHTML, HTML: `<html><body><iframe id="main-iframe" src="/_Incapsula_Resource?SWUDNSAI=31&xinfo=1&incident_id=574000400970035119-1232750159104707126"></iframe></body></html>`},
+			want: Blocked,
+		},
 	}
 
 	for _, test := range tests {
@@ -95,6 +110,28 @@ func TestDocument(t *testing.T) {
 			t.Parallel()
 			if got := Classify(test.doc); got.Kind != test.want {
 				t.Errorf("Document() kind = %q, want %q; reason = %s", got.Kind, test.want, got.Reason)
+			}
+		})
+	}
+}
+
+func TestBlockedVerdictsNameTheAntiBotVendor(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		doc  Document
+		want string
+	}{
+		{name: "DataDome captcha", doc: Document{StatusCode: 403, Type: ContentHTML, HTML: `<html><body><script>var dd={'rt':'c'}</script><script src="https://ct.captcha-delivery.com/c.js"></script></body></html>`}, want: VendorDataDome},
+		{name: "Cloudflare challenge header", doc: Document{StatusCode: 403, Type: ContentHTML, Headers: map[string]string{"CF-Mitigated": "challenge"}, HTML: "<html><body></body></html>"}, want: VendorCloudflare},
+		{name: "plain 403 behind Cloudflare", doc: Document{StatusCode: 403, Type: ContentHTML, Headers: map[string]string{"cf-ray": "8f1"}, HTML: "<html><body><h1>Forbidden</h1></body></html>"}, want: VendorCloudflare},
+		{name: "plain 403 with Akamai cookies", doc: Document{StatusCode: 403, Type: ContentHTML, Session: Session{Cookies: []Cookie{{Name: "_abck", Value: "x"}}}, HTML: "<html><body><h1>Forbidden</h1></body></html>"}, want: "akamai"},
+		{name: "plain 403 from an unknown server", doc: Document{StatusCode: 403, Type: ContentHTML, Headers: map[string]string{"server": "nginx"}, HTML: "<html><body><h1>Forbidden</h1></body></html>"}, want: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Classify(test.doc); got.Kind != Blocked || got.Vendor != test.want {
+				t.Errorf("Classify() = %q vendor %q, want blocked vendor %q", got.Kind, got.Vendor, test.want)
 			}
 		})
 	}

@@ -120,7 +120,7 @@ When `CAPSOLVER_API_KEY` is set, the challenge `Solver` in `browser` wraps every
 
 ### CapSolver
 
-CapSolver is an optional final escalation for Cloudflare challenges that remain after Patchright. The Go client fetches the live challenge over tls-client through a sticky proxy, creates an `AntiCloudflareTask`, polls within the extraction deadline, converts the returned clearance cookies and user agent into a portable session, and fetches the target over tls-client through the same proxy.
+CapSolver solves the two challenges it handles reliably from an HTTP response: DataDome captchas and device checks (`DatadomeSliderTask`) and Cloudflare challenge pages (`AntiCloudflareTask`). The anti-bot vendor recorded on every attempt decides when it runs: a DataDome challenge at HTTP goes to CapSolver before Chrome, a Cloudflare challenge goes to Chrome first and CapSolver only after Chrome fails, and other vendors (Imperva, Akamai, PerimeterX, Anubis, LiteSpeed, Sucuri) never reach it. The Go client fetches the page over tls-client through a sticky solver proxy, returns it without a solve when that fetch is not challenged, builds the task (the DataDome captcha URL from the page's `dd` configuration), polls within the extraction deadline, and fetches the target with the solved cookie through the same proxy. A DataDome `t=bv` page (IP banned) and a Cloudflare firewall block are never sent. See [browser routing](browser-routing.md#anti-bot-vendors).
 
 It is disabled unless both `CAPSOLVER_API_KEY` and an authenticated solver proxy are available. API keys and proxy credentials are never included in attempt logs. The same key also enables the Google and DataDome solving above, which needs no separate solver proxy.
 
