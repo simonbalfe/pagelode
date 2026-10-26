@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readlink, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { BrowserContext } from "patchright";
 import { launchBrowser } from "../browser/launch.ts";
 import type { Persona } from "../browser/persona.ts";
@@ -18,6 +19,7 @@ type Browser = {
   readonly context: BrowserContext;
   readonly vacate: () => void;
   users: number;
+  renders: number;
   retired: boolean;
   closed: Promise<void> | undefined;
 };
@@ -69,10 +71,12 @@ export class Identities {
   readonly #log: Log;
   readonly #identities = new Map<string, Identity>();
   readonly #profiles = new Map<string, Promise<void>>();
+  readonly #sweeper: NodeJS.Timeout | undefined;
 
   constructor(config: Config, log: Log) {
     this.#config = config;
     this.#log = log;
+    this.#sweeper = config.identityIdleMs > 0 ? setInterval(() => this.#closeIdle(), Math.min(config.identityIdleMs, 30_000)).unref() : undefined;
   }
 
   acquire(key: string, proxyURL: string | undefined): Lease {
@@ -109,6 +113,7 @@ export class Identities {
         leased.lastUsed = Date.now();
         if (attached === undefined) return;
         attached.users -= 1;
+        if (!attached.retired && attached.users === 0 && this.#config.identityMaxRenders > 0 && attached.renders >= this.#config.identityMaxRenders) this.#retire(leased, attached, "recycled");
         if (attached.retired && attached.users === 0) void this.#shutdown(leased, attached);
       },
     };
@@ -158,6 +163,7 @@ export class Identities {
   }
 
   async close(): Promise<void> {
+    clearInterval(this.#sweeper);
     const identities = [...this.#identities.values()];
     this.#identities.clear();
     for (const identity of identities) {
@@ -191,6 +197,7 @@ export class Identities {
       const current = identity.browser;
       if (current !== undefined) {
         current.users += 1;
+        current.renders += 1;
         return current;
       }
       await abortable(identity.launching ?? this.#startLaunch(identity), signal);
@@ -221,7 +228,7 @@ export class Identities {
       this.#log("identity_launch_failed", { key, message });
       throw new ServiceError(502, "render_failed", `browser launch for identity ${JSON.stringify(key)} failed: ${message}`);
     }
-    const browser: Browser = { context, vacate, users: 0, retired: false, closed: undefined };
+    const browser: Browser = { context, vacate, users: 0, renders: 0, retired: false, closed: undefined };
     context.once("close", () => this.#retire(identity, browser, "closed"));
     this.#log("identity_launch", { key, country: identity.persona?.country, timezone: identity.persona?.timezone, languages: identity.persona?.languages, proxy: proxyURL !== undefined });
     if (this.#identities.get(key) === identity) identity.browser = browser;
@@ -254,12 +261,19 @@ export class Identities {
 
   async #close(identity: Identity, browser: Browser): Promise<void> {
     const closed = browser.context.close().then(() => true, () => true);
-    if (!await Promise.race([closed, Bun.sleep(closeTimeoutMs).then(() => false)])) {
+    if (!await Promise.race([closed, sleep(closeTimeoutMs).then(() => false)])) {
       this.#log("identity_close_timeout", { key: identity.key });
       await killProfileOwner(identity.directory);
-      await Promise.race([closed, Bun.sleep(killWaitMs)]);
+      await Promise.race([closed, sleep(killWaitMs)]);
     }
     browser.vacate();
+  }
+
+  #closeIdle(): void {
+    const cutoff = Date.now() - this.#config.identityIdleMs;
+    for (const identity of this.#identities.values()) {
+      if (identity.browser !== undefined && identity.users === 0 && identity.lastUsed <= cutoff) this.#retire(identity, identity.browser, "idle");
+    }
   }
 
   #evictIdle(): void {

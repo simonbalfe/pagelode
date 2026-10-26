@@ -26,7 +26,7 @@ generated: { by: human:simon, at: 2026-10-20T22:08:52Z }
 
 ## The go-rod question
 
-Katana confirms the decision to keep browsers in the Bun service rather than bring go-rod back into Go:
+Katana confirms the decision to keep browsers in the Node service rather than bring go-rod back into Go:
 
 - **Its headless browser is not stealthy.** The default launch flags include `--enable-automation` (only dropped when reusing a profile without incognito), and evasion is the go-rod stealth bundle (puppeteer-extra evasions) injected with `EvalOnNewDocument`. The [stealth measurements](browser-stack-decision.md#stealth-measurements) show `navigator.webdriver` is set by `--enable-automation`, and that rebrowser's `nativeTampering` and `workerConsistency` checks catch injected evasions.
 - **What it does well is breadth, not stealth:** fast standard crawling, scope rules, deduplication, and endpoint extraction. Those are Go-side policy and fit PageLode's core.

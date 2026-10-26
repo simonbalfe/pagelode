@@ -7,20 +7,26 @@
     { "label": "DataDome challenge", "pattern": "captcha-delivery\\.com", "flags": "i" },
     { "label": "Imperva challenge", "pattern": "_Incapsula_Resource|Incapsula\\s+incident\\s+ID", "flags": "i" },
     { "label": "Google JavaScript wall", "pattern": "[?&](?:amp;)?emsg=SG_REL", "flags": "i" },
-    { "label": "Sucuri firewall", "pattern": "Sucuri\\s+WebSite\\s+Firewall", "flags": "i" }
+    { "label": "Sucuri firewall", "pattern": "Sucuri\\s+WebSite\\s+Firewall", "flags": "i" },
+    { "label": "Anubis challenge", "pattern": "id=[\"']anubis_challenge[\"']|<title[^>]*>\\s*making\\s+sure\\s+you(?:'|&#39;|&#x27;|’)re\\s+not\\s+a\\s+bot", "flags": "i" }
   ],
   "short_blocks": [
     { "label": "Cloudflare interstitial", "pattern": "<title[^>]*>\\s*just\\s+a\\s+moment|checking\\s+(?:your\\s+)?browser", "flags": "i" },
     { "label": "human verification", "pattern": "please\\s+verify\\s+you\\s+are\\s+human|verifying\\s+(?:that\\s+)?you\\s+are\\s+human|prove\\s+your\\s+humanity", "flags": "i" },
     { "label": "access denial", "pattern": "access\\s+denied|pardon\\s+our\\s+interruption|request\\s+unsuccessful", "flags": "i" },
-    { "label": "CAPTCHA challenge", "pattern": "class=[\"'](?:g-recaptcha|h-captcha)[\"']|complete\\s+(?:the\\s+)?captcha", "flags": "i" }
+    { "label": "CAPTCHA challenge", "pattern": "class=[\"'](?:g-recaptcha|h-captcha)[\"']|complete\\s+(?:the\\s+)?captcha", "flags": "i" },
+    { "label": "LiteSpeed bot verification", "pattern": "id=[\"']lsrecaptcha-form[\"']|verifying\\s+(?:that\\s+)?you\\s+are\\s+not\\s+a\\s+robot", "flags": "i" }
+  ],
+  "dead_titles": [
+    { "label": "soft 404 title", "pattern": "^\\W*(?:error\\W*)?404\\b|\\b404\\b.{0,30}\\bnot\\s+found\\b|\\bpage\\s+not\\s+found\\b|página\\s+no\\s+encontrada|seite\\s+nicht\\s+gefunden|page\\s+introuvable|pagina\\s+non\\s+trovata|страница\\s+не\\s+найдена|pagina\\s+niet\\s+gevonden|nie\\s+znaleziono\\s+strony", "flags": "i" },
+    { "label": "parked domain title", "pattern": "^\\W*(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\s+(?:is\\s+)?for\\s+sale\\b|\\bdomain\\s+(?:name\\s+)?(?:is\\s+)?for\\s+sale\\b|\\byour\\s+domain\\s+(?:is|has)\\s+expired\\b|\\bthis\\s+domain\\s+(?:has\\s+expired|is\\s+parked|may\\s+be\\s+for\\s+sale)\\b", "flags": "i" }
   ],
   "challenge": {
     "headers": [
       { "label": "Cloudflare challenge header", "name": "cf-mitigated", "value": "challenge" }
     ],
     "url_contains": ["__cf_chl_"],
-    "titles": ["just a moment", "one moment", "attention required", "security verification", "checking your browser"],
+    "titles": ["just a moment", "one moment", "attention required", "security verification", "checking your browser", "making sure you're not a bot", "bot verification"],
     "text": ["verify you are human", "verify your session", "performing security verification", "cloudflare ray id", "enable javascript and cookies"],
     "selectors": ["#challenge-form", "form[action*='/cdn-cgi/challenge-platform']", "script[src*='/cdn-cgi/challenge-platform/'][src*='orchestrate']"],
     "hint_statuses": [401, 403, 429, 503],

@@ -128,7 +128,7 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 	if err != nil {
 		return nil, err
 	}
-	browserClient, err := browser.New(configuration.BrowserURLs, configuration.BrowserToken, configuration.BrowserSettle, configuration.BrowserNodeSlots, identities)
+	browserClient, err := browser.New(configuration.BrowserURLs, configuration.BrowserToken, configuration.BrowserSettle, configuration.BrowserNodeSlots, configuration.LightpandaNodeSlots, identities)
 	if err != nil {
 		return nil, fmt.Errorf("configure browser service: %w", err)
 	}
@@ -140,12 +140,16 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 	}
 	renderer := browser.NewSolver(browserClient, captchaTasks, httpClient)
 	emailLoader := emails.NewLoader(httpClient, renderer, capSolverFetcher, routes)
+	var lightpanda fetch.Fetcher
+	if configuration.LightpandaTimeout > 0 {
+		lightpanda = browserClient.Lightpanda(configuration.LightpandaTimeout)
+	}
 	return &application{
 		mapper:         sitemap.New(httpClient, extractLimiter).WithBrowser(browserClient),
 		emailFinder:    emails.New(emailLoader, extractLimiter, configuration.MaxConcurrency),
 		discoverer:     discovery.New(renderer).WithProxy(configuration.ProxyURL != ""),
 		google:         google.New(googleCookies, browser.NewOneOff(browserClient, captchaTasks, httpClient), httpClient, extractLimiter),
-		extractor:      fetch.NewService(httpClient, renderer, capSolverFetcher, routes, clearances),
+		extractor:      fetch.NewService(httpClient, lightpanda, renderer, capSolverFetcher, routes, clearances),
 		extractLimiter: extractLimiter,
 		routes:         routes,
 		store:          persistence,

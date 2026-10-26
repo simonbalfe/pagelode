@@ -46,9 +46,10 @@ type Client struct {
 }
 
 type node struct {
-	baseURL   string
-	slots     chan struct{}
-	downUntil atomic.Int64
+	baseURL         string
+	slots           chan struct{}
+	lightpandaSlots chan struct{}
+	downUntil       atomic.Int64
 }
 
 type openSession struct {
@@ -85,12 +86,15 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
-func New(baseURLs []string, token string, settle time.Duration, nodeSlots int, identities *Identities) (*Client, error) {
+func New(baseURLs []string, token string, settle time.Duration, nodeSlots int, lightpandaSlots int, identities *Identities) (*Client, error) {
 	if len(baseURLs) == 0 {
 		return nil, errors.New("browser service: at least one URL is required")
 	}
 	if nodeSlots < 1 {
 		return nil, fmt.Errorf("browser service: node slots must be at least 1, got %d", nodeSlots)
+	}
+	if lightpandaSlots < 1 {
+		return nil, fmt.Errorf("browser service: Lightpanda slots must be at least 1, got %d", lightpandaSlots)
 	}
 	nodes := make([]*node, 0, len(baseURLs))
 	for _, baseURL := range baseURLs {
@@ -98,7 +102,7 @@ func New(baseURLs []string, token string, settle time.Duration, nodeSlots int, i
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 			return nil, fmt.Errorf("browser service URL %q must be an absolute http or https URL", baseURL)
 		}
-		nodes = append(nodes, &node{baseURL: strings.TrimRight(baseURL, "/"), slots: make(chan struct{}, nodeSlots)})
+		nodes = append(nodes, &node{baseURL: strings.TrimRight(baseURL, "/"), slots: make(chan struct{}, nodeSlots), lightpandaSlots: make(chan struct{}, lightpandaSlots)})
 	}
 	return &Client{
 		nodes:      nodes,
@@ -254,17 +258,23 @@ func (c *Client) renderAnywhere(ctx context.Context, preferred int, request rend
 }
 
 func (c *Client) renderOn(ctx context.Context, target *node, request renderRequest, response *renderResponse) error {
+	slots := target.slots
+	if request.Engine == "lightpanda" {
+		slots = target.lightpandaSlots
+	}
 	select {
-	case target.slots <- struct{}{}:
+	case slots <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	defer func() { <-target.slots }()
+	defer func() { <-slots }()
 	timeout, err := renderTimeout(ctx)
 	if err != nil {
 		return err
 	}
-	request.TimeoutMS = timeout.Milliseconds()
+	if limit := timeout.Milliseconds(); request.TimeoutMS == 0 || request.TimeoutMS > limit {
+		request.TimeoutMS = limit
+	}
 	return c.do(ctx, target, http.MethodPost, "/v1/render", request, response)
 }
 
@@ -436,6 +446,7 @@ func document(response renderResponse, session fetch.Session) fetch.Document {
 }
 
 type renderRequest struct {
+	Engine          string          `json:"engine,omitempty"`
 	URL             string          `json:"url"`
 	TimeoutMS       int64           `json:"timeout_ms"`
 	WaitUntil       string          `json:"wait_until"`

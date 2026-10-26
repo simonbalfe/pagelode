@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Page, Request } from "patchright";
 
 const contentResourceTypes: Record<string, true> = { document: true, script: true, xhr: true, fetch: true };
@@ -33,7 +34,7 @@ export function trackActivity(page: Page): Activity {
       const deadline = startedAt + maxMs;
       let mutations = await mutationCount(page);
       while (Date.now() < deadline && !page.isClosed()) {
-        await Bun.sleep(Math.min(pollMs, deadline - Date.now()));
+        await sleep(Math.max(0, Math.min(pollMs, deadline - Date.now())));
         const current = await mutationCount(page);
         if (current === undefined || current !== mutations) lastChange = Date.now();
         mutations = current;

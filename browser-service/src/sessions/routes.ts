@@ -1,4 +1,4 @@
-import { upgradeWebSocket } from "@hono/bun";
+import { upgradeWebSocket } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import type { Log } from "../shared/log.ts";
 import { relayDevtools } from "./devtools.ts";

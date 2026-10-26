@@ -26,7 +26,7 @@ func profileCommand(configuration Config, args []string, stdout, stderr io.Write
 	if err != nil {
 		return fmt.Errorf("configure browser identities: %w", err)
 	}
-	client, err := browser.New(configuration.BrowserURLs, configuration.BrowserToken, configuration.BrowserSettle, configuration.BrowserNodeSlots, identities)
+	client, err := browser.New(configuration.BrowserURLs, configuration.BrowserToken, configuration.BrowserSettle, configuration.BrowserNodeSlots, configuration.LightpandaNodeSlots, identities)
 	if err != nil {
 		return fmt.Errorf("configure browser service: %w", err)
 	}

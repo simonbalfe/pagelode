@@ -22,7 +22,7 @@ func Start(t testing.TB) string {
 	t.Helper()
 	root := repositoryRoot(t)
 	port := freePort(t)
-	command := exec.Command("bun", filepath.Join(root, "browser-service", "src", "server.ts"))
+	command := exec.Command("node", filepath.Join(root, "browser-service", "src", "server.ts"))
 	command.Dir = root
 	command.Env = append(os.Environ(),
 		"BROWSER_SERVICE_PORT="+strconv.Itoa(port),

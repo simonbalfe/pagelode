@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"strings"
@@ -34,7 +35,7 @@ func TestHTTPResultsNeedingABrowserUseTheBrowserService(t *testing.T) {
 			httpFetcher := &stubFetcher{document: Document{Provider: ProviderTLS, StatusCode: 200, FinalURL: "https://example.com", Type: ContentHTML, HTML: test.html}}
 			browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
 			routes := NewRoutes(time.Hour, nil)
-			service := NewService(httpFetcher, browserFetcher, nil, routes, NewClearances(time.Hour))
+			service := NewService(httpFetcher, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
 
 			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
 			if err != nil {
@@ -148,7 +149,7 @@ func TestExtractBrowserReturnsCapacityErrorsInsteadOfFailing(t *testing.T) {
 			browserFetcher := &stubFetcher{err: test.err}
 			capSolverFetcher := &stubFetcher{document: usableDocument(ProviderCapSolver)}
 			routes := NewRoutes(time.Hour, nil)
-			service := NewService(&stubFetcher{}, browserFetcher, capSolverFetcher, routes, NewClearances(time.Hour))
+			service := NewService(&stubFetcher{}, nil, browserFetcher, capSolverFetcher, routes, NewClearances(time.Hour))
 
 			_, err := service.ExtractBrowser(context.Background(), "https://example.com")
 			if !errors.Is(err, test.err) {
@@ -180,8 +181,78 @@ func TestExtractStillFallsBackToCapSolverWhenTheBrowserIsFull(t *testing.T) {
 	}
 }
 
+func TestFailedExtractionSkipsTheBrowserOnRejectedCertificatesAndNamesTheLastEngine(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name         string
+		httpErr      error
+		wantChrome   int
+		wantProvider Provider
+	}{
+		{name: "rejected certificate", httpErr: fmt.Errorf("http fetch: request: %w", x509.UnknownAuthorityError{}), wantChrome: 0, wantProvider: ProviderTLS},
+		{name: "network error", httpErr: errors.New("http fetch: request: dial tcp: lookup example.com: no such host"), wantChrome: 1, wantProvider: ProviderPatchright},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			chrome := &stubFetcher{err: errors.New("patchright: render_failed: net::ERR_NAME_NOT_RESOLVED")}
+			service := testService(&stubFetcher{err: test.httpErr}, chrome, nil, nil)
+
+			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
+			if err != nil {
+				t.Fatalf("Extract() error = %v", err)
+			}
+			if result.Outcome != "failed" || result.Provider != test.wantProvider || chrome.calls != test.wantChrome {
+				t.Errorf("outcome %q provider %q with %d browser calls, want failed from %q with %d", result.Outcome, result.Provider, chrome.calls, test.wantProvider, test.wantChrome)
+			}
+		})
+	}
+}
+
 func testService(httpFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, protected []string) *Service {
-	return NewService(httpFetcher, browserFetcher, capSolverFetcher, NewRoutes(time.Hour, protected), NewClearances(time.Hour))
+	return NewService(httpFetcher, nil, browserFetcher, capSolverFetcher, NewRoutes(time.Hour, protected), NewClearances(time.Hour))
+}
+
+func TestLightpandaRendersBeforeChrome(t *testing.T) {
+	t.Parallel()
+	shell := Document{Provider: ProviderTLS, StatusCode: 200, FinalURL: "https://example.com", Type: ContentHTML,
+		HTML: `<html><body><div id="root"></div><script src="/1.js"></script><script src="/2.js"></script><script src="/3.js"></script><script src="/4.js"></script></body></html>`}
+	blocked := Document{Provider: ProviderTLS, StatusCode: 403, FinalURL: "https://example.com", Type: ContentHTML,
+		HTML: `<html><title>Just a moment</title><body><form id="challenge-form" action="?__cf_chl_f_tk=x"></form></body></html>`}
+	stillShell := shell
+	stillShell.Provider = ProviderLightpanda
+	for _, test := range []struct {
+		name           string
+		http           Document
+		lightpanda     *stubFetcher
+		wantProvider   Provider
+		wantLightpanda int
+		wantChrome     int
+	}{
+		{name: "rendered shell skips Chrome", http: shell, lightpanda: &stubFetcher{document: usableDocument(ProviderLightpanda)}, wantProvider: ProviderLightpanda, wantLightpanda: 1, wantChrome: 0},
+		{name: "shell Lightpanda cannot render goes to Chrome", http: shell, lightpanda: &stubFetcher{document: stillShell}, wantProvider: ProviderPatchright, wantLightpanda: 1, wantChrome: 1},
+		{name: "Lightpanda failure goes to Chrome", http: shell, lightpanda: &stubFetcher{err: errors.New("lightpanda: CouldntResolveHost")}, wantProvider: ProviderPatchright, wantLightpanda: 1, wantChrome: 1},
+		{name: "blocked page skips Lightpanda", http: blocked, lightpanda: &stubFetcher{document: usableDocument(ProviderLightpanda)}, wantProvider: ProviderPatchright, wantLightpanda: 0, wantChrome: 1},
+		{name: "client app keeps HTTP content when Lightpanda adds nothing", http: clientAppDocument(ProviderTLS, 10), lightpanda: &stubFetcher{document: clientAppDocument(ProviderLightpanda, 10)}, wantProvider: ProviderTLS, wantLightpanda: 1, wantChrome: 0},
+		{name: "client app takes Lightpanda content that adds real text", http: clientAppDocument(ProviderTLS, 10), lightpanda: &stubFetcher{document: clientAppDocument(ProviderLightpanda, 40)}, wantProvider: ProviderLightpanda, wantLightpanda: 1, wantChrome: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			chrome := &stubFetcher{document: clientAppDocument(ProviderPatchright, 40)}
+			routes := NewRoutes(time.Hour, nil)
+			service := NewService(&stubFetcher{document: test.http}, test.lightpanda, chrome, nil, routes, NewClearances(time.Hour))
+
+			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
+			if err != nil {
+				t.Fatalf("Extract() error = %v", err)
+			}
+			if result.Provider != test.wantProvider || test.lightpanda.calls != test.wantLightpanda || chrome.calls != test.wantChrome {
+				t.Errorf("provider %q with lightpanda:%d chrome:%d calls, want %q with lightpanda:%d chrome:%d", result.Provider, test.lightpanda.calls, chrome.calls, test.wantProvider, test.wantLightpanda, test.wantChrome)
+			}
+			if got, ok := routes.Preferred("example.com"); test.wantProvider == ProviderLightpanda && ok {
+				t.Errorf("route after Lightpanda success = %q, want none remembered", got)
+			}
+		})
+	}
 }
 
 func usableDocument(provider Provider) Document {
@@ -296,7 +367,7 @@ func clientAppDocument(provider Provider, paragraphs int) Document {
 	}
 }
 
-func TestClientAppKeepsWhicheverLoaderFoundMoreContent(t *testing.T) {
+func TestClientAppKeepsHTTPUnlessTheBrowserAddsMeaningfulContent(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name         string
@@ -306,12 +377,13 @@ func TestClientAppKeepsWhicheverLoaderFoundMoreContent(t *testing.T) {
 	}{
 		{name: "browser finds more", browser: clientAppDocument(ProviderPatchright, 40), wantProvider: ProviderPatchright, wantRoute: true},
 		{name: "browser finds less", browser: clientAppDocument(ProviderPatchright, 2), wantProvider: ProviderTLS, wantRoute: false},
+		{name: "browser finds barely more", browser: clientAppDocument(ProviderPatchright, 12), wantProvider: ProviderTLS, wantRoute: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			routes := NewRoutes(time.Hour, nil)
 			browserFetcher := &stubFetcher{document: test.browser}
-			service := NewService(&stubFetcher{document: clientAppDocument(ProviderTLS, 10)}, browserFetcher, nil, routes, NewClearances(time.Hour))
+			service := NewService(&stubFetcher{document: clientAppDocument(ProviderTLS, 10)}, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
 
 			result, err := service.Extract(context.Background(), "https://example.com", Options{})
 			if err != nil {

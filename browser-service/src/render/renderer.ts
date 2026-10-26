@@ -7,6 +7,7 @@ import { profileDirectory, restoreCookies, saveCookies } from "../profiles/store
 import { ServiceError } from "../shared/errors.ts";
 import type { Limiter } from "../shared/limiter.ts";
 import type { Log } from "../shared/log.ts";
+import { renderLightpanda } from "./lightpanda.ts";
 import { renderPage } from "./page.ts";
 import type { RenderRequest, RenderResult } from "./schema.ts";
 
@@ -16,13 +17,15 @@ const pageCloseGraceMs = 10_000;
 export class Renderer {
   readonly #config: Config;
   readonly #limiter: Limiter;
+  readonly #lightpandaLimiter: Limiter;
   readonly #locks: ProfileLocks;
   readonly #identities: Identities;
   readonly #log: Log;
 
-  constructor(config: Config, limiter: Limiter, locks: ProfileLocks, identities: Identities, log: Log) {
+  constructor(config: Config, limiter: Limiter, lightpandaLimiter: Limiter, locks: ProfileLocks, identities: Identities, log: Log) {
     this.#config = config;
     this.#limiter = limiter;
+    this.#lightpandaLimiter = lightpandaLimiter;
     this.#locks = locks;
     this.#identities = identities;
     this.#log = log;
@@ -30,6 +33,7 @@ export class Renderer {
 
   async render(input: RenderRequest, signal: AbortSignal): Promise<RenderResult> {
     try {
+      if (input.engine === "lightpanda") return await this.#lightpandaLimiter.run(signal, () => renderLightpanda(this.#config.lightpandaPath, input, signal));
       if (input.profile !== undefined) return await this.#renderInProfile(input, input.profile, signal);
       return await this.#limiter.run(signal, () => this.#renderWithIdentity(input, signal));
     } catch (error: unknown) {
@@ -78,7 +82,7 @@ export class Renderer {
 
 async function closedWithin<T>(render: Promise<T>, signal: AbortSignal, wedged: () => void): Promise<T> {
   const { promise: abandoned, reject } = Promise.withResolvers<never>();
-  let timer: Timer | undefined;
+  let timer: NodeJS.Timeout | undefined;
   const abandon = (): void => {
     timer = setTimeout(() => {
       wedged();

@@ -21,11 +21,11 @@ okf_version: "0.2"
 
 * [PageLode architecture](architecture.md) - Internal design of PageLode covering the request lifecycle, loaders, browser service boundary, classification, extraction, concurrency and deployment.
 * [Browser routing](browser-routing.md) - Rule-by-rule account of how PageLode classifies responses and decides when extraction and email loading escalate to the browser service.
-* [Browser service](browser-service.md) - How the Bun and Hono browser service renders pages, manages identities, sessions, and profiles, and exposes its HTTP and CDP API.
+* [Browser service](browser-service.md) - How the Node and Hono browser service renders pages, manages identities, sessions, and profiles, and exposes its HTTP and CDP API.
 
 # Decisions
 
-* [Browser stack decision](browser-stack-decision.md) - Why every browser runs in the Bun browser service, why Chromedp was removed, and when a Go-native stealth tier or Camoufox would be justified.
+* [Browser stack decision](browser-stack-decision.md) - Why every browser runs in the Node browser service, why Chromedp was removed, and when a Go-native stealth tier or Camoufox would be justified.
 
 # Research
 
@@ -37,5 +37,6 @@ okf_version: "0.2"
 # Plans
 
 * [PageLode roadmap](roadmap.md) - Current feature status and prioritised plan for expanding PageLode into a general scraping service with sessions, crawling, extraction, and jobs.
+* [Known extraction issues](known-issues.md) - Open extraction problems found in the 26 October 2026 Common Crawl run and replay, with the evidence for each and the next step to take.
 * [PageLode beyond Markdown extraction](generalization-plan.md) - Implementation direction for growing PageLode into a structured scraping service, from discovery through recipes, crawling, storage, and agent access.
 * [OpenExtract → PageLode rewrite plan](migration.md) - Phased plan, architecture, and acceptance gates for replacing OpenExtract with the Go-first PageLode service.

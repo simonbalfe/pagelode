@@ -49,7 +49,7 @@ wait_healthy() {
   done
 }
 
-BROWSER_SERVICE_PORT="$browser_port" BROWSER_SERVICE_TOKEN="$browser_token" BROWSER_SERVICE_HEADLESS=true BROWSER_SERVICE_CHANNEL= BROWSER_SERVICE_DATA_DIR="$work_dir/identities" BROWSER_SERVICE_PROFILES_DIR="$work_dir/profiles" bun browser-service/src/server.ts >"$work_dir/browser.log" 2>&1 &
+BROWSER_SERVICE_PORT="$browser_port" BROWSER_SERVICE_TOKEN="$browser_token" BROWSER_SERVICE_HEADLESS=true BROWSER_SERVICE_CHANNEL= BROWSER_SERVICE_DATA_DIR="$work_dir/identities" BROWSER_SERVICE_PROFILES_DIR="$work_dir/profiles" BROWSER_SERVICE_LIGHTPANDA_PATH="${BROWSER_SERVICE_LIGHTPANDA_PATH:-$PWD/bin/lightpanda}" node browser-service/src/server.ts >"$work_dir/browser.log" 2>&1 &
 browser_pid="$!"
 wait_healthy "http://127.0.0.1:$browser_port" "$work_dir/browser.log"
 
@@ -71,7 +71,11 @@ fi
 
 go build -o "$work_dir/pagelode" ./cmd/pagelode
 export PAGELODE_BROWSER_URL="http://127.0.0.1:$browser_port" PAGELODE_BROWSER_TOKEN="$browser_token" PAGELODE_PROTECTED_DOMAINS="localhost" PAGELODE_DATABASE_URL
-PORT="$api_port" "$work_dir/pagelode" serve >"$work_dir/api.log" 2>&1 &
+sed 's/Rendered by the browser service/Rendered by Lightpanda/' "$work_dir/shell.html" > "$work_dir/lightpanda.html"
+"$work_dir/pagelode" --json "http://127.0.0.1:$fixture_port/lightpanda.html" > "$work_dir/lightpanda.json"
+grep -q '"provider": "lightpanda"' "$work_dir/lightpanda.json"
+grep -q 'Rendered by Lightpanda' "$work_dir/lightpanda.json"
+PORT="$api_port" PAGELODE_LIGHTPANDA_TIMEOUT_MS=0 "$work_dir/pagelode" serve >"$work_dir/api.log" 2>&1 &
 api_pid="$!"
 wait_healthy "http://127.0.0.1:$api_port" "$work_dir/api.log"
 
@@ -130,4 +134,4 @@ printf '%s\n' "$email_site" | "$work_dir/pagelode" emails --input - --max-pages 
 grep -q '1 sites, 1 already done, 0 to crawl' "$work_dir/emails-resume.txt"
 "$work_dir/pagelode" map endpoints --wait-ms 100 "http://127.0.0.1:$fixture_port/discover.html" > "$work_dir/discovery-cli.json"
 grep -q '"path": "/data.json"' "$work_dir/discovery-cli.json"
-printf '%s\n' 'PageLode smoke test passed: extraction, persisted routes, discovery, and email finding through the browser service'
+printf '%s\n' 'PageLode smoke test passed: extraction through Lightpanda and Chrome, persisted routes, discovery, and email finding through the browser service'

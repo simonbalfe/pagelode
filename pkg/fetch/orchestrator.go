@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	DefaultMaxCharacters  = 12_000
-	MaximumScrollSteps    = 50
-	thinContentCharacters = 500
-	thinContentScripts    = 3
+	DefaultMaxCharacters        = 12_000
+	MaximumScrollSteps          = 50
+	thinContentCharacters       = 500
+	thinContentScripts          = 3
+	minimumRenderGainCharacters = 200
+	minimumRenderGainRatio      = 1.1
 )
 
 type scrollKey struct{}
@@ -70,15 +72,17 @@ type Result struct {
 
 type Service struct {
 	http       Fetcher
+	lightpanda Fetcher
 	browser    Fetcher
 	capsolver  Fetcher
 	routes     *Routes
 	clearances *Clearances
 }
 
-func NewService(httpFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, routes *Routes, clearances *Clearances) *Service {
+func NewService(httpFetcher Fetcher, lightpandaFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, routes *Routes, clearances *Clearances) *Service {
 	return &Service{
 		http:       httpFetcher,
+		lightpanda: lightpandaFetcher,
 		browser:    browserFetcher,
 		capsolver:  capSolverFetcher,
 		routes:     routes,
@@ -94,6 +98,9 @@ func (s *Service) Extract(ctx context.Context, input string, options Options) (R
 	result, session, done, err := s.httpStage(ctx, &state)
 	if done || err != nil {
 		return result, err
+	}
+	if result, done := s.tryLightpanda(ctx, &state, session); done {
+		return result, nil
 	}
 	return s.tryPatchright(ctx, &state, session)
 }
@@ -132,6 +139,9 @@ func (s *Service) httpStage(ctx context.Context, state *runState) (Result, Sessi
 
 	document, classification, ok := s.attempt(ctx, state, ProviderTLS, s.http, Session{})
 	if !ok {
+		if state.certificateRejected {
+			return failedResult(*state, state.last, "failed"), Session{}, true, nil
+		}
 		return Result{}, Session{}, false, nil
 	}
 	if result, done := s.resolveDocument(state, document, classification); done {
@@ -145,8 +155,12 @@ func (s *Service) httpStage(ctx context.Context, state *runState) (Result, Sessi
 		if document.Type != ContentHTML {
 			return failedResult(*state, document, "failed"), Session{}, true, nil
 		}
+		state.lightweight = true
 		return Result{}, document.Session, false, nil
-	case Blocked, NeedsRender, Retryable:
+	case NeedsRender:
+		state.lightweight = true
+		return Result{}, document.Session, false, nil
+	case Blocked, Retryable:
 		return Result{}, document.Session, false, nil
 	default:
 		return Result{}, Session{}, true, fmt.Errorf("extract: unsupported classification %q", classification.Kind)
@@ -160,7 +174,6 @@ func (s *Service) tryReplay(ctx context.Context, state *runState) (Result, bool)
 	}
 	document, classification, ok := s.attempt(ctx, state, ProviderReplay, s.http, session)
 	if ok {
-		document.Provider = ProviderReplay
 		if result, done := s.resolveDocument(state, document, classification); done {
 			return result, true
 		}
@@ -170,6 +183,20 @@ func (s *Service) tryReplay(ctx context.Context, state *runState) (Result, bool)
 	}
 	s.clearances.Forget(state.host)
 	return Result{}, false
+}
+
+func (s *Service) tryLightpanda(ctx context.Context, state *runState, session Session) (Result, bool) {
+	if s.lightpanda == nil || !state.lightweight {
+		return Result{}, false
+	}
+	document, classification, ok := s.attempt(ctx, state, ProviderLightpanda, s.lightpanda, session)
+	if !ok {
+		return Result{}, false
+	}
+	if classification.Kind == Dead {
+		return failedResult(*state, document, "dead"), true
+	}
+	return s.resolveDocument(state, document, classification)
 }
 
 func (s *Service) tryPatchright(ctx context.Context, state *runState, session Session) (Result, error) {
@@ -198,11 +225,11 @@ func (s *Service) tryPatchright(ctx context.Context, state *runState, session Se
 
 func (s *Service) tryCapSolver(ctx context.Context, state *runState, session Session) (Result, error) {
 	if s.capsolver == nil || state.tried[ProviderCapSolver] || state.provisional != nil {
-		return settledFailure(*state, Document{Provider: ProviderCapSolver, Type: ContentUnknown}, "failed"), nil
+		return settledFailure(*state, state.last, "failed"), nil
 	}
 	document, classification, ok := s.attempt(ctx, state, ProviderCapSolver, s.capsolver, session)
 	if !ok {
-		return settledFailure(*state, Document{Provider: ProviderCapSolver, Type: ContentUnknown}, "failed"), nil
+		return settledFailure(*state, state.last, "failed"), nil
 	}
 	if result, done := s.resolveDocument(state, document, classification); done {
 		return result, nil
@@ -232,12 +259,18 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
 		state.attempts = append(state.attempts, Attempt{Provider: provider, Outcome: "error", DurationMS: duration, Detail: concise(err)})
+		state.last = Document{Provider: provider, Type: ContentUnknown}
 		if state.deferOnCapacity && provider == ProviderPatchright && (errors.Is(err, ErrSaturated) || errors.Is(err, ErrUnavailable)) {
 			state.capacityErr = fmt.Errorf("extract: browser capacity: %w", err)
+		}
+		if provider == ProviderTLS && certificateRejected(err) {
+			state.certificateRejected = true
 		}
 		return Document{}, Verdict{}, false
 	}
 
+	document.Provider = provider
+	state.last = document
 	classification := Classify(document)
 	outcome := string(classification.Kind)
 	if classification.Kind == Accept {
@@ -261,8 +294,9 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 	}
 
 	switch document.Type {
-	case ContentText:
+	case ContentText, ContentPDF:
 		if strings.TrimSpace(document.Text) == "" {
+			state.markLastAttempt("empty", fmt.Sprintf("%s response has no extractable text", document.Type))
 			return Result{}, false
 		}
 		return successResult(*state, document, bounded(document.Text, state.maxCharacters), nil, document.Title), true
@@ -290,8 +324,22 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 				return Result{}, false
 			}
 		}
-		if document.Provider == ProviderPatchright && state.provisional != nil && len([]rune(extracted.Content)) < len([]rune(state.provisional.content)) {
-			state.markLastAttempt("ok", "rendered page has less content than HTTP; kept HTTP")
+		if document.Provider == ProviderLightpanda {
+			if extracted.ReadableCharacters < thinContentCharacters && extracted.ScriptCount >= thinContentScripts {
+				state.markLastAttempt("thin", fmt.Sprintf("little readable content with %d scripts; trying Chrome", extracted.ScriptCount))
+				return Result{}, false
+			}
+			if state.provisional != nil && !state.provisional.outweighedBy(extracted.Content) {
+				if state.provisional.thin {
+					state.markLastAttempt("ok", "rendered page has no more content than HTTP; trying Chrome")
+					return Result{}, false
+				}
+				state.markLastAttempt("ok", "rendered page adds no meaningful content to HTTP; kept HTTP")
+				return provisionalResult(*state), true
+			}
+		}
+		if document.Provider == ProviderPatchright && state.provisional != nil && !state.provisional.outweighedBy(extracted.Content) {
+			state.markLastAttempt("ok", "rendered page adds no meaningful content to HTTP; kept HTTP")
 			return provisionalResult(*state), true
 		}
 		return successResult(*state, document, bounded(extracted.Content, state.maxCharacters), extracted.Links, title), true
@@ -308,17 +356,28 @@ type provisionalContent struct {
 	thin     bool
 }
 
+func (h *provisionalContent) outweighedBy(rendered string) bool {
+	renderedLength, heldLength := len([]rune(rendered)), len([]rune(h.content))
+	if h.thin {
+		return renderedLength > heldLength
+	}
+	return renderedLength-heldLength >= minimumRenderGainCharacters && float64(renderedLength) >= float64(heldLength)*minimumRenderGainRatio
+}
+
 type runState struct {
-	target          string
-	host            string
-	tried           map[Provider]bool
-	attempts        []Attempt
-	deferOnCapacity bool
-	capacityErr     error
-	maxCharacters   int
-	mode            Mode
-	provisional     *provisionalContent
-	scroll          int
+	target              string
+	host                string
+	tried               map[Provider]bool
+	attempts            []Attempt
+	last                Document
+	deferOnCapacity     bool
+	capacityErr         error
+	certificateRejected bool
+	maxCharacters       int
+	mode                Mode
+	provisional         *provisionalContent
+	scroll              int
+	lightweight         bool
 }
 
 func (r *runState) markLastAttempt(outcome string, detail string) {

@@ -185,7 +185,7 @@ make smoke
 PAGELODE_BROWSER_TESTS=1 go test -race ./browser ./emails
 ```
 
-The browser tests require Bun and the browser service dependencies (`bun install` and `bunx patchright install chromium` in `browser-service/`, or `make setup`). `browser/browsertest` starts the real browser service with `bun`, headless on bundled Chromium. The tests load local REST/GraphQL fixtures and exercise real Patchright renders and captures through the service. Unit tests cover grouping, mixed response types, pagination, redaction, HAR decoding, input validation, and fallback routing.
+The browser tests require Node and the browser service dependencies (`npm ci` and `npx patchright install chromium` in `browser-service/`, or `make setup`). `browser/browsertest` starts the real browser service with `node`, headless on bundled Chromium. The tests load local REST/GraphQL fixtures and exercise real Patchright renders and captures through the service. Unit tests cover grouping, mixed response types, pagination, redaction, HAR decoding, input validation, and fallback routing.
 
 ## Planned interactive discovery
 

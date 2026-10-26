@@ -13,23 +13,25 @@ import (
 )
 
 type Config struct {
-	Address           string
-	BrowserURLs       []string
-	BrowserToken      string
-	BrowserSettle     time.Duration
-	BrowserIdentities int
-	BrowserNodeSlots  int
-	CapSolverAPIKey   string
-	CapSolverURL      string
-	CapSolverProxyURL string
-	DatabaseURL       string
-	GoogleCookieUses  int
-	ProxyURL          string
-	ProtectedDomains  []string
-	MaxConcurrency    int
-	MaxWaiting        int
-	RequestTimeout    time.Duration
-	RouteTTL          time.Duration
+	Address             string
+	BrowserURLs         []string
+	BrowserToken        string
+	BrowserSettle       time.Duration
+	BrowserIdentities   int
+	BrowserNodeSlots    int
+	LightpandaNodeSlots int
+	LightpandaTimeout   time.Duration
+	CapSolverAPIKey     string
+	CapSolverURL        string
+	CapSolverProxyURL   string
+	DatabaseURL         string
+	GoogleCookieUses    int
+	ProxyURL            string
+	ProtectedDomains    []string
+	MaxConcurrency      int
+	MaxWaiting          int
+	RequestTimeout      time.Duration
+	RouteTTL            time.Duration
 }
 
 func LoadConfig() (Config, error) {
@@ -56,6 +58,14 @@ func LoadConfig() (Config, error) {
 	browserNodeSlots, err := integer("PAGELODE_BROWSER_NODE_SLOTS", 16, 1)
 	if err != nil {
 		return Config{}, err
+	}
+	lightpandaNodeSlots, err := integer("PAGELODE_LIGHTPANDA_NODE_SLOTS", 16, 1)
+	if err != nil {
+		return Config{}, err
+	}
+	lightpandaMS, err := integer("PAGELODE_LIGHTPANDA_TIMEOUT_MS", 10_000, 0)
+	if err != nil || lightpandaMS > 120_000 || lightpandaMS > 0 && lightpandaMS < 1_000 {
+		return Config{}, fmt.Errorf("config: PAGELODE_LIGHTPANDA_TIMEOUT_MS must be 0 or between 1000 and 120000")
 	}
 	googleCookieUses, err := integer("PAGELODE_GOOGLE_COOKIE_SEARCHES", 40, 1)
 	if err != nil {
@@ -105,23 +115,25 @@ func LoadConfig() (Config, error) {
 		}
 	}
 	return Config{
-		Address:           fmt.Sprintf(":%d", port),
-		BrowserURLs:       browserURLs,
-		BrowserToken:      os.Getenv("PAGELODE_BROWSER_TOKEN"),
-		BrowserSettle:     time.Duration(settleMS) * time.Millisecond,
-		BrowserIdentities: browserIdentities,
-		BrowserNodeSlots:  browserNodeSlots,
-		CapSolverAPIKey:   os.Getenv("CAPSOLVER_API_KEY"),
-		CapSolverURL:      capSolverURL,
-		CapSolverProxyURL: capSolverProxyURL,
-		DatabaseURL:       databaseURL,
-		GoogleCookieUses:  googleCookieUses,
-		ProxyURL:          proxyURL,
-		ProtectedDomains:  domains(value("PAGELODE_PROTECTED_DOMAINS", "crunchbase.com")),
-		MaxConcurrency:    maxConcurrency,
-		MaxWaiting:        maxWaiting,
-		RequestTimeout:    requestTimeout,
-		RouteTTL:          routeTTL,
+		Address:             fmt.Sprintf(":%d", port),
+		BrowserURLs:         browserURLs,
+		BrowserToken:        os.Getenv("PAGELODE_BROWSER_TOKEN"),
+		BrowserSettle:       time.Duration(settleMS) * time.Millisecond,
+		BrowserIdentities:   browserIdentities,
+		BrowserNodeSlots:    browserNodeSlots,
+		LightpandaNodeSlots: lightpandaNodeSlots,
+		LightpandaTimeout:   time.Duration(lightpandaMS) * time.Millisecond,
+		CapSolverAPIKey:     os.Getenv("CAPSOLVER_API_KEY"),
+		CapSolverURL:        capSolverURL,
+		CapSolverProxyURL:   capSolverProxyURL,
+		DatabaseURL:         databaseURL,
+		GoogleCookieUses:    googleCookieUses,
+		ProxyURL:            proxyURL,
+		ProtectedDomains:    domains(value("PAGELODE_PROTECTED_DOMAINS", "crunchbase.com")),
+		MaxConcurrency:      maxConcurrency,
+		MaxWaiting:          maxWaiting,
+		RequestTimeout:      requestTimeout,
+		RouteTTL:            routeTTL,
 	}, nil
 }
 

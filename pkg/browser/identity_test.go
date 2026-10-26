@@ -29,7 +29,7 @@ func TestRepeatedBlocksRotateToNewIdentityAndSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := New([]string{server.URL}, "", 0, 4, identities)
+	client, err := New([]string{server.URL}, "", 0, 4, 4, identities)
 	if err != nil {
 		t.Fatal(err)
 	}

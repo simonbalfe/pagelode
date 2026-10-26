@@ -4,6 +4,7 @@ type Provider string
 
 const (
 	ProviderTLS        Provider = "tls"
+	ProviderLightpanda Provider = "lightpanda"
 	ProviderPatchright Provider = "patchright"
 	ProviderCapSolver  Provider = "capsolver"
 	ProviderReplay     Provider = "replay"

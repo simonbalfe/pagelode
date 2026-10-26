@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: Browser stack decision
-description: Why every browser runs in the Bun browser service, why Chromedp was removed, and when a Go-native stealth tier or Camoufox would be justified.
+description: Why every browser runs in the Node browser service, why Chromedp was removed, and when a Go-native stealth tier or Camoufox would be justified.
 tags: [browser, stealth, chromedp, architecture]
 sources:
   - resource: ../browser-service/
@@ -21,7 +21,7 @@ Which process owns browsers, and why PageLode does not build a Go-native stealth
 | Decision | Detail |
 |---|---|
 | **The Go core becomes browserless** (done) | Go keeps HTTP (tls-client), classification, routing, route memory, clearance replay, identity keys and proxy sessions, and every CapSolver task. It drives no browser. |
-| **One Bun browser service owns every browser** (done) | Rendering, capture, identities, profiles, and agent CDP sessions all live in `browser-service/`. |
+| **One Node browser service owns every browser** (done) | Rendering, capture, identities, profiles, and agent CDP sessions all live in `browser-service/`. |
 | **Chromedp is removed** (done, gate skipped) | `internal/chromefetch`, `chromedp` and `cdproto`, `PAGELODE_CHROMEDP_ENABLED`, `PAGELODE_BROWSER_CONCURRENCY` and the Go browser limiter, and the Debian `chromium` package are gone. JavaScript shells go to the service. |
 | **No Go-native stealth tier for now** | Build one only if running PageLode without the service becomes a requirement. Then use direct CDP, not chromedp or rod ([requirements](#go-native-stealth-tier-if-ever-needed)). |
 | **Camoufox only on evidence** | Add it as a second engine inside the service only when a target blocks headed Chrome on a good proxy ([Camoufox](#camoufox)). |
@@ -35,8 +35,8 @@ The question was whether Go could drive its own stealthy Chrome (chromedp, rod, 
 | The service is always deployed | `compose.yaml` runs `browser` next to `pagelode`; `PAGELODE_BROWSER_URL` defaults to `http://127.0.0.1:8090` for the CLI too. Blocked pages, profiles, and `--stealth` need it anyway. |
 | Stealth on a server is mostly environment, not code | The service passes bot checks with headed Google Chrome on Xvfb, fluxbox, PulseAudio, Mesa WebGL, Linux fonts, and a persona applied natively. A Go browser on a server needs the same container. |
 | The service is more than Patchright's patches | Identities, rotation, persona, profile locks, the CDP relay, render deadlines, challenge settling, and DataDome waits would all be rebuilt in Go. |
-| Bun costs almost nothing per render | A render used to wait a fixed 500 ms after load (about 85% of a single render); it now stops when the page goes quiet. The service call is a local HTTP hop. |
-| Agents need Node regardless | Agents attach to service sessions with Patchright on Node; Bun's Playwright client cannot `connectOverCDP`. |
+| The service costs almost nothing per render | A render used to wait a fixed 500 ms after load (about 85% of a single render); it now stops when the page goes quiet. The service call is a local HTTP hop. |
+| Agents need Node regardless | Agents attach to service sessions with Patchright on Node, the same runtime as the service; Bun's Playwright client cannot `connectOverCDP`. |
 
 A Go-native stealth browser only pays off on a desktop, where the real Chrome, display, GPU, and fonts come for free.
 

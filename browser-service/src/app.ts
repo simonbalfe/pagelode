@@ -1,4 +1,4 @@
-import { serveStatic } from "@hono/bun";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { identityRoutes } from "./identities/routes.ts";

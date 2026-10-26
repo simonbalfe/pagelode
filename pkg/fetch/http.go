@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -107,12 +109,22 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 			Cookies:   portableCookies(client.GetCookies(parsedFinalURL), parsedFinalURL.Hostname()),
 		},
 	}
-	if contentType == ContentHTML {
+	switch contentType {
+	case ContentHTML:
 		document.HTML = string(body)
-	} else if contentType == ContentText {
+	case ContentText:
 		document.Text = strings.TrimSpace(string(body))
+	case ContentPDF:
+		document.Text = pdfText(body)
 	}
 	return document, nil
+}
+
+func certificateRejected(err error) bool {
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	return errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalid)
 }
 
 func gzipResource(header string, path string) bool {

@@ -13,8 +13,8 @@ export function replayHeaders(requestHeaders: Record<string, string>): Record<st
   return Object.fromEntries(replayHeaderNames.flatMap((name) => requestHeaders[name] === undefined ? [] : [[name, requestHeaders[name]]]));
 }
 
-export async function portableCookies(context: BrowserContext, url?: string): Promise<Cookie[]> {
-  return (await context.cookies(url)).map((cookie) => ({
+export async function portableCookies(context: BrowserContext, urls?: string | ReadonlyArray<string>): Promise<Cookie[]> {
+  return (await context.cookies(urls)).map((cookie) => ({
     name: cookie.name,
     value: cookie.value,
     domain: cookie.domain,

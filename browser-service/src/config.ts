@@ -16,6 +16,12 @@ const environmentSchema = z.object({
   BROWSER_SERVICE_EXECUTABLE_PATH: z.string().default(""),
   BROWSER_SERVICE_CHROME_ARGS: z.string().default(""),
   BROWSER_SERVICE_MAX_IDENTITIES: z.coerce.number().int().min(1).default(8),
+  BROWSER_SERVICE_IDENTITY_IDLE_MS: z.coerce.number().int().min(0).default(120_000),
+  BROWSER_SERVICE_IDENTITY_MAX_RENDERS: z.coerce.number().int().min(0).default(200),
+  BROWSER_SERVICE_DISK_CACHE_MB: z.coerce.number().int().min(0).default(32),
+  BROWSER_SERVICE_SHARED_RENDERERS: z.coerce.number().int().min(0).default(4),
+  BROWSER_SERVICE_LIGHTPANDA_PATH: z.string().default("lightpanda"),
+  BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY: z.coerce.number().int().min(1).default(16),
   BROWSER_SERVICE_PROFILES_DIR: z.string().default(""),
   BROWSER_SERVICE_DATA_DIR: z.string().default(""),
   BROWSER_SERVICE_DEBUG: flag.default(false),
@@ -33,6 +39,12 @@ export type Config = {
   readonly executablePath: string;
   readonly chromeArgs: ReadonlyArray<string>;
   readonly maxIdentities: number;
+  readonly identityIdleMs: number;
+  readonly identityMaxRenders: number;
+  readonly diskCacheMB: number;
+  readonly sharedRenderers: number;
+  readonly lightpandaPath: string;
+  readonly lightpandaConcurrency: number;
   readonly profilesDirectory: string;
   readonly dataDirectory: string;
   readonly debug: boolean;
@@ -69,6 +81,12 @@ export function loadConfig(environment: NodeJS.ProcessEnv): Config {
     executablePath: parsed.BROWSER_SERVICE_EXECUTABLE_PATH,
     chromeArgs: parsed.BROWSER_SERVICE_CHROME_ARGS.split(/\s+/).filter((arg) => arg !== ""),
     maxIdentities: parsed.BROWSER_SERVICE_MAX_IDENTITIES,
+    identityIdleMs: parsed.BROWSER_SERVICE_IDENTITY_IDLE_MS,
+    identityMaxRenders: parsed.BROWSER_SERVICE_IDENTITY_MAX_RENDERS,
+    diskCacheMB: parsed.BROWSER_SERVICE_DISK_CACHE_MB,
+    sharedRenderers: parsed.BROWSER_SERVICE_SHARED_RENDERERS,
+    lightpandaPath: parsed.BROWSER_SERVICE_LIGHTPANDA_PATH,
+    lightpandaConcurrency: parsed.BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY,
     profilesDirectory: parsed.BROWSER_SERVICE_PROFILES_DIR || join(userConfigDirectory(), "pagelode", "profiles"),
     dataDirectory: parsed.BROWSER_SERVICE_DATA_DIR || defaultDataDirectory(),
     debug: parsed.BROWSER_SERVICE_DEBUG,

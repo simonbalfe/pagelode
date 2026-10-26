@@ -2,11 +2,11 @@
 
 PageLode extracts clean Markdown, maps a site's page URLs, discovers the data endpoints behind web pages, finds published email addresses, and returns Google search results with the AI Overview.
 
-Each page loads through a waterfall: replay a stored clearance, try a browser-like HTTP request, and only render in a real browser (Patchright, in the Bun `browser-service/`) when the page needs JavaScript or is blocked. Optional CapSolver handles challenges that remain. See [architecture](docs/architecture.md).
+Each page loads through a waterfall: replay a stored clearance, try a browser-like HTTP request, render JavaScript shells in the lightweight Lightpanda browser, and only render in a real browser (Patchright Chrome) when the page needs more or is blocked. Both browsers run in the Node `browser-service/`. Optional CapSolver handles challenges that remain. See [architecture](docs/architecture.md).
 
 ## Quick start
 
-You need Go and Bun 1.4.4 or newer; older Bun crashes the browser service after about a dozen Chrome launches. On macOS and Windows the browser service uses Google Chrome, so install Chrome as well.
+You need Go and Node 22.19 or newer. On macOS and Windows the browser service uses Google Chrome, so install Chrome as well. `make setup` also downloads Lightpanda to `bin/lightpanda`.
 
 ```sh
 make setup

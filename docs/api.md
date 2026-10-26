@@ -23,7 +23,7 @@ The `/extract` response contains:
 - `content`: the page as clean Markdown
 - `title`: the page title
 - `links`: same-site links found on the page
-- `provider`: the loader that succeeded
+- `provider`: the loader that succeeded, or for a `failed` or `dead` result the last loader that ran
 - `attempts`: what PageLode tried and why it escalated
 
 `maxChars` limits the returned Markdown in Unicode characters. It defaults to 12000; `0` returns the whole page. A negative value returns `400`.

@@ -11,7 +11,7 @@ sources:
   - resource: ../internal/
     title: CLI, API and store wiring
   - resource: ../browser-service/src/
-    title: Bun browser service
+    title: Node browser service
   - resource: ../compose.yaml
     title: Compose deployment
 generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
@@ -26,7 +26,7 @@ PageLode is designed around five constraints:
 
 - Keep orchestration and extraction in Go.
 - Use the cheapest loader capable of returning real content.
-- Run every browser in one place: the Bun browser service.
+- Run every browser in one place: the Node browser service.
 - Never accept a challenge page or empty application shell as successful content.
 - Bound request size, execution time, queue depth, browser concurrency, and output size.
 
@@ -47,7 +47,7 @@ flowchart LR
     Orchestrator --> TLS[tls-client: replay and HTTP]
     Orchestrator --> Captcha[Go captcha wrapper]
     Captcha --> Bridge[Go browser client + identities]
-    Bridge <-->|HTTP JSON| Service[Bun browser service]
+    Bridge <-->|HTTP JSON| Service[Node browser service]
     Service --> Patchright[Patchright + Chrome]
     Orchestrator --> Solver[CapSolver API]
     Solver --> Solved[Solved session over tls-client]
@@ -104,11 +104,15 @@ Every loader produces the same internal `fetch.Document` shape. That keeps class
 
 The first attempt uses `bogdanfinn/tls-client` with a current Chrome TLS profile and browser-like request headers. It is the preferred path because it avoids using a browser. When a browser render has stored a clearance for the host, the same client first replays it (provider `replay`).
 
-The loader returns the status code, final URL, response headers, detected content type, response body, effective user agent, and portable cookies for possible browser escalation. Responses are capped at 12 MiB. It uses the current browser identity's proxy, so HTTP and the browser share one exit IP.
+The loader returns the status code, final URL, response headers, detected content type, response body, effective user agent, and portable cookies for possible browser escalation. A PDF body is turned into plain text here (`ledongthuc/pdf`), so a PDF with a text layer is returned with content type `pdf`; a scanned PDF has no text and fails. Responses are capped at 12 MiB. It uses the current browser identity's proxy, so HTTP and the browser share one exit IP. A certificate it rejects (unknown authority, wrong host name, or expired) ends the request as `failed` without a browser render, because Chrome rejects the same certificates.
+
+### Lightpanda
+
+JavaScript shells and HTTP pages that may be incomplete go to Lightpanda before Chrome. Lightpanda runs scripts against a DOM without layout or rendering, so a render costs one short-lived process of tens of megabytes instead of a Chrome tab. The browser service runs it (`engine: "lightpanda"`) through the identity's proxy, bounded by `PAGELODE_LIGHTPANDA_TIMEOUT_MS`, with its own slots and queue so it never waits behind Chrome renders. Its HTML is classified like an HTTP page; anything it cannot render goes on to Patchright. When it renders a held client-rendered app and adds no meaningful content, the HTTP content is returned without Chrome. Pages HTTP found blocked skip it, because its user agent cannot pass as Chrome. See [browser routing](browser-routing.md#extraction-waterfall).
 
 ### Patchright
 
-Patchright handles JavaScript shells, challenge pages, protected domains, and every other HTTP failure. It runs in a separate Bun + Hono browser service (`browser-service/`) because Patchright's maintained API is in the JavaScript ecosystem. Results keep the provider name `patchright`.
+Patchright handles JavaScript shells, challenge pages, protected domains, and every other HTTP failure. It runs in a separate Node + Hono browser service (`browser-service/`) because Patchright's maintained API is in the JavaScript ecosystem. Results keep the provider name `patchright`.
 
 For an ordinary render, Go sends an identity key and a concrete proxy URL. The service leases that warm browser identity: a persistent Chrome context bound to that proxy, launched with the timezone and languages of the proxy's exit IP. It opens a fresh page, applies the cookies, and renders the page. Only when the page shows a challenge hint (a 401, 403, 429, or 503 status, an `x-datadome` or `cf-mitigated: challenge` header, a `__cf_chl_` URL, or a challenge title) does it try to settle a challenge. It then waits until the page goes quiet, at most `settle_ms`, and returns HTML, updated cookies, response headers, and any challenge that remains. A render with a named profile launches that profile's own persistent context instead. See [browser service](browser-service.md#waiting-for-the-page).
 
@@ -166,9 +170,9 @@ Classification occurs after every attempt and returns one of five states:
 | `needs_render` | The response resembles a JavaScript shell | Try the browser service |
 | `blocked` | The response contains strong challenge evidence | Try the browser service |
 | `retryable` | The response failed without proving it is permanently absent | Escalate |
-| `dead` | The target returned 404 or 410 | Stop |
+| `dead` | The target returned 404 or 410, or a `200` page whose title marks it as a soft 404 or a parked domain | Stop |
 
-Block detection combines a challenge signal (a `challenge` fact from the service, a `cf-mitigated: challenge` header, or a `__cf_chl_` URL), HTTP status, and structural signatures for Cloudflare, Akamai, PerimeterX, DataDome, Imperva, Google, Sucuri, CAPTCHA pages, and short access-denial responses.
+Block detection combines a challenge signal (a `challenge` fact from the service, a `cf-mitigated: challenge` header, or a `__cf_chl_` URL), HTTP status, and structural signatures for Cloudflare, Akamai, PerimeterX, DataDome, Imperva, Google, Sucuri, Anubis, CAPTCHA pages, and short access-denial responses. Soft 404 and parked-domain titles (`dead_titles` in `pkg/fetch/signatures.json`) are checked after render scoring, so a JavaScript shell still renders.
 
 JavaScript-render detection uses weighted evidence rather than a single text check. Signals include hydration markers, empty application roots, script-heavy documents with little visible text, inline DOM mutation, missing semantic content, and explicit JavaScript requirements. A score of 10 or more triggers rendering.
 
@@ -182,6 +186,7 @@ stateDiagram-v2
     InspectStatus --> Accept: supported non-HTML text
     InspectBody --> Blocked: short challenge content
     InspectBody --> NeedsRender: render score >= 10
+    InspectBody --> Dead: soft 404 or parked-domain title
     InspectBody --> Accept: usable document
 ```
 
@@ -198,7 +203,7 @@ Accepted HTML remains in Go for deterministic processing:
 7. Collect, normalize, deduplicate, and sort up to 100 same-site links.
 8. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
 
-An HTTP result that may be incomplete is held while the browser renders the page: a thin page (fewer than 500 readable characters and three or more `script[src]` tags, attempt outcome `thin`) or a client-rendered app (React, Next.js, Nuxt, Astro, or Angular markers, or GitHub's `react-app` components). The rendered page is returned when its Markdown is longer; otherwise the held HTTP content is, and so it is when the browser fails. The [routing rules](browser-routing.md#extraction-waterfall) list the markers.
+An HTTP result that may be incomplete is held while the browser renders the page: a thin page (fewer than 500 readable characters and three or more `script[src]` tags, attempt outcome `thin`) or a client-rendered app (React, Next.js, Nuxt, Astro, or Angular markers, or GitHub's `react-app` components). A rendered thin page is returned when its Markdown is longer. A rendered client-app page is returned only when its Markdown is at least 200 characters and 10% longer; otherwise the held HTTP content is, and so it is when the browser fails. The [routing rules](browser-routing.md#extraction-waterfall) list the markers and the measurements behind the threshold.
 
 ```mermaid
 flowchart LR
@@ -231,12 +236,14 @@ flowchart LR
     Queue --> Work
     Queue -->|queue full| Reject[HTTP 429]
     Work --> Fast[HTTP work]
+    Work --> LQ[Lightpanda queue]
+    LQ -->|up to BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY| Light[Lightpanda renders]
     Work --> BQ[Browser service queue]
     BQ -->|up to BROWSER_SERVICE_CONCURRENCY| Browsers[Patchright renders]
     BQ -->|queue full| Saturated[429 saturated: error attempt]
 ```
 
-The extraction limiter bounds complete request lifetimes, with up to `PAGELODE_MAX_WAITING` waiting requests, and the API rejects overload instead of allowing unbounded memory growth. Go sends at most `PAGELODE_BROWSER_NODE_SLOTS` renders to each browser service node at once; the service also queues itself (`BROWSER_SERVICE_CONCURRENCY`, `BROWSER_SERVICE_MAX_WAITING`). A `429 saturated` reply counts as an `error` attempt. An unreachable node is skipped for 15 seconds and the render retried once on the next node; with no reachable node the render fails with `limit.ErrUnavailable`.
+The extraction limiter bounds complete request lifetimes, with up to `PAGELODE_MAX_WAITING` waiting requests, and the API rejects overload instead of allowing unbounded memory growth. Go sends at most `PAGELODE_BROWSER_NODE_SLOTS` Chrome renders and `PAGELODE_LIGHTPANDA_NODE_SLOTS` Lightpanda renders to each browser service node at once; the service also queues each engine itself (`BROWSER_SERVICE_CONCURRENCY`, `BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY`, `BROWSER_SERVICE_MAX_WAITING`). A `429 saturated` reply counts as an `error` attempt. An unreachable node is skipped for 15 seconds and the render retried once on the next node; with no reachable node the render fails with `limit.ErrUnavailable`.
 
 Request contexts carry deadlines through the API, orchestrator, loaders, and browser service request.
 
@@ -252,17 +259,17 @@ Importable packages live under `pkg/`; app-only wiring lives under `internal/`; 
 | `internal/store` | Postgres persistence generated by sqlc (`schema.sql`, `queries.sql`): routes, clearances, identity generations, the Google cookie pool, `emails --input` results, and batch job counts |
 | `pkg/fetch` | The extraction core: loader-neutral document, session, and capture values (`page.go`, `capture.go`); the bounded concurrency `Limiter` (`ErrSaturated`); the profiled HTTP loader (`http.go`); block, render, retry, dead, and accept decisions with the embedded `signatures.json` shared with the browser service (`classify.go`, `signatures.go`); the waterfall with attempt evidence (`orchestrator.go`); expiring per-host routes and clearances; Readability, Markdown, links, and structured data (`extract.go`) |
 | `pkg/browser` | HTTP client for the browser service: render, capture, sessions, identity keys and rotation (`identity.go`), proxy URL templates (`proxy.go`), renders on a one-off identity that is deleted afterwards (`oneoff.go`); the challenge `Solver` for Google `/sorry` and DataDome (`solver.go`) and the CapSolver client with the Cloudflare solved-session handoff over tls-client (`capsolver.go`) |
-| `pkg/browser/browsertest` | Starts the real browser service with `bun` for gated integration tests |
+| `pkg/browser/browsertest` | Starts the real browser service with `node` for gated integration tests |
 | `pkg/sitemap` | Site mapping crawl and URL collection from sitemaps and links; script endpoint scanning, simhash near-duplicate detection, and URL shapes and templates |
 | `pkg/discovery` | Data-endpoint discovery from one browser capture, HAR analysis, endpoint grouping |
 | `pkg/emails` | Email-finding crawl, page loading policy, address extraction |
 | `pkg/google` | Google search: the cookie pool (`pool.go`), replay-then-mint search (`google.go`), organic results (`serp.go`), AI Overview parsing with deferred-slot filling (`overview.go`, `deferred.go`), and `google.com/goto` resolution (`resolve.go`); see [Google search](google.md) |
 | `pkg/batch` | Two-stage bulk extraction on River job queues (`http`, `browser`), per-host limits, rolling JSONL.gz output; see [batch scraping](batch.md) |
-| `browser-service/src` | Bun + Hono browser service: Patchright renders, identities, sessions, profiles, request validation |
+| `browser-service/src` | Node + Hono browser service: Patchright renders, identities, sessions, profiles, request validation |
 
 ## Failure behaviour
 
-Each attempt records its provider, duration, status, classification, render score, and a concise detail. Transport errors are evidence too. PageLode returns a structured `failed` or `dead` result when the waterfall completes without usable content; malformed API requests and capacity failures use HTTP error statuses.
+Each attempt records its provider, duration, status, classification, render score, and a concise detail. Transport errors are evidence too. PageLode returns a structured `failed` or `dead` result when the waterfall completes without usable content; its `provider` is the last engine that ran. Malformed API requests and capacity failures use HTTP error statuses.
 
 This separation makes an extraction failure observable without pretending that block-page HTML is valid content.
 
@@ -272,8 +279,8 @@ The provided `compose.yaml` runs three containers:
 
 | Service | Image | Contents |
 |---|---|---|
-| `pagelode` | root `Dockerfile` | Static Go binary with `pkg/fetch/signatures.json` embedded; no browser, Node, or Bun. `PAGELODE_DATABASE_URL` points at `postgres`. Listens on `8083` |
-| `browser` | `browser-service/Dockerfile` | `oven/bun` with Google Chrome running headed on an Xvfb display, plus fluxbox, PulseAudio, Mesa, and fonts. Listens on `127.0.0.1:8090` |
+| `pagelode` | root `Dockerfile` | Static Go binary with `pkg/fetch/signatures.json` embedded; no browser or Node. `PAGELODE_DATABASE_URL` points at `postgres`. Listens on `8083` |
+| `browser` | `browser-service/Dockerfile` | `node:24` on Debian trixie (Lightpanda 1.0.2 needs glibc 2.38, newer than bookworm's) with Google Chrome running headed on an Xvfb display, plus fluxbox, PulseAudio, Mesa, fonts, and a pinned Lightpanda binary. Listens on `127.0.0.1:8090` |
 | `postgres` | `postgres:17` | Routes, clearances, identity generations, email results, and batch jobs, on the `postgres-data` volume |
 
 PageLode reaches the browser service at `http://browser:8090`. Both containers share `BROWSER_SERVICE_TOKEN`. Browser identities and profiles persist in the `browser-data` volume at `/data`, and `BROWSER_TZ` sets the browser container's `TZ`. The browser image builds from the repository root (`docker build -f browser-service/Dockerfile .`) so it can copy `pkg/fetch/signatures.json`. The PageLode image defaults to `pagelode serve`; supplying a URL instead runs a one-shot extraction.
@@ -284,7 +291,7 @@ flowchart TB
         Go[PageLode Go process :8083]
     end
     subgraph BR[browser container]
-        Service[Bun browser service :8090] --> Chrome[Headed Google Chrome on Xvfb]
+        Service[Node browser service :8090] --> Chrome[Headed Google Chrome on Xvfb]
     end
     Go -->|HTTP + bearer token| Service
     Go --> PG[(postgres container, postgres-data volume)]
@@ -318,7 +325,6 @@ The loader shares the same HTTP client, browser service client, CapSolver client
 
 ## Current limitations
 
-- PDF extraction is not implemented.
 - Without `PAGELODE_DATABASE_URL`, route memory and clearances live only in the process and are lost on exit.
 - Browser processes are reused through the browser service's warm identity pool. Interactive browser sessions exist only as raw CDP sessions on the browser service.
 - Challenge interaction is intentionally small and cannot solve every protection system.

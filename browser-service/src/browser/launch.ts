@@ -32,7 +32,8 @@ export async function launchBrowser(config: Config, log: Log, request: LaunchReq
     headless: request.headless,
     timeout: launchTimeoutMs,
     viewport: null,
-    args: [...config.chromeArgs, ...(request.args ?? []), ...args, ...userAgent],
+    serviceWorkers: "block",
+    args: [...config.chromeArgs, ...memoryArgs(config), ...(request.args ?? []), ...args, ...userAgent],
   };
   if (config.executablePath !== "") options.executablePath = config.executablePath;
   if (config.channel !== "") options.channel = config.channel;
@@ -40,6 +41,12 @@ export async function launchBrowser(config: Config, log: Log, request: LaunchReq
   if (request.proxyURL !== undefined) options.proxy = proxySettings(request.proxyURL);
   const context = await chromium.launchPersistentContext(request.directory, options);
   return { context, persona };
+}
+
+function memoryArgs(config: Config): string[] {
+  const args = config.diskCacheMB > 0 ? [`--disk-cache-size=${config.diskCacheMB << 20}`] : [];
+  if (config.sharedRenderers > 0) args.push("--disable-site-isolation-trials", `--renderer-process-limit=${config.sharedRenderers}`);
+  return args;
 }
 
 function headedUserAgent(config: Config): Promise<string> {

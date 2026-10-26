@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fetch, ProxyAgent } from "undici";
 import { z } from "zod";
 import type { Log } from "../shared/log.ts";
 
@@ -69,8 +70,9 @@ export async function resolvePersona(proxyURL: string | undefined, log: Log): Pr
     log("persona_lookup_skipped", { reason: "socks proxy" });
     return { languages: [] };
   }
+  const proxy = new ProxyAgent(proxyURL);
   try {
-    const response = await fetch("https://ipinfo.io/json", { proxy: proxyURL, signal: AbortSignal.timeout(8_000) });
+    const response = await fetch("https://ipinfo.io/json", { dispatcher: proxy, signal: AbortSignal.timeout(8_000) });
     const geo = geoSchema.parse(await response.json());
     const languages = geo.country === undefined ? [] : countryLanguages[geo.country.toUpperCase()] ?? [];
     return {
@@ -82,6 +84,8 @@ export async function resolvePersona(proxyURL: string | undefined, log: Log): Pr
   } catch (error: unknown) {
     log("persona_lookup_failed", { message: error instanceof Error ? error.message : "unknown" });
     return { languages: [] };
+  } finally {
+    await proxy.close();
   }
 }
 

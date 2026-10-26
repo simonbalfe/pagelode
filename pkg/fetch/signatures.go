@@ -25,6 +25,7 @@ type Header struct {
 type Signatures struct {
 	Blocks           []Pattern
 	ShortBlocks      []Pattern
+	DeadTitles       []Pattern
 	ChallengeHeaders []Header
 	ChallengeURLs    []string
 }
@@ -32,6 +33,7 @@ type Signatures struct {
 type file struct {
 	Blocks      []patternFile `json:"blocks"`
 	ShortBlocks []patternFile `json:"short_blocks"`
+	DeadTitles  []patternFile `json:"dead_titles"`
 	Challenge   struct {
 		Headers     []headerFile `json:"headers"`
 		URLContains []string     `json:"url_contains"`
@@ -71,11 +73,15 @@ func parse(data []byte) (Signatures, error) {
 	if err != nil {
 		return Signatures{}, err
 	}
+	deadTitles, err := compile(decoded.DeadTitles)
+	if err != nil {
+		return Signatures{}, err
+	}
 	headers := make([]Header, 0, len(decoded.Challenge.Headers))
 	for _, header := range decoded.Challenge.Headers {
 		headers = append(headers, Header{Label: header.Label, Name: strings.ToLower(header.Name), Value: strings.ToLower(header.Value)})
 	}
-	return Signatures{Blocks: blocks, ShortBlocks: shortBlocks, ChallengeHeaders: headers, ChallengeURLs: decoded.Challenge.URLContains}, nil
+	return Signatures{Blocks: blocks, ShortBlocks: shortBlocks, DeadTitles: deadTitles, ChallengeHeaders: headers, ChallengeURLs: decoded.Challenge.URLContains}, nil
 }
 
 func compile(patterns []patternFile) ([]Pattern, error) {

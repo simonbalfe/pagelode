@@ -21,7 +21,7 @@ export type Session = {
   readonly browserPath: string;
   readonly directory: string;
   readonly context: BrowserContext;
-  readonly timer: Timer;
+  readonly timer: NodeJS.Timeout;
   closing?: Promise<void>;
 };
 

@@ -28,6 +28,7 @@ const scrollSchema = z.object({
 });
 
 export const renderRequestSchema = z.object({
+  engine: z.enum(["chrome", "lightpanda"]).default("chrome"),
   url: httpUrlSchema,
   timeout_ms: z.number().int().min(1_000).max(120_000).default(45_000),
   wait_until: z.enum(["commit", "domcontentloaded", "load", "networkidle"]).default("domcontentloaded"),
@@ -43,6 +44,9 @@ export const renderRequestSchema = z.object({
   block_resources: z.boolean().default(false),
   profile: optionalField(profileNameSchema),
   identity: optionalField(identityKeySchema),
+}).refine((request) => request.engine === "chrome" || (request.capture === undefined && request.explore === undefined && request.scroll === undefined && request.profile === undefined && request.identity === undefined), {
+  message: "lightpanda renders take no capture, explore, scroll, profile, or identity",
+  path: ["engine"],
 });
 
 export type RenderRequest = z.infer<typeof renderRequestSchema>;

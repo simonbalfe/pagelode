@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Page } from "patchright";
 import type { Log } from "../shared/log.ts";
 import type { ScrollOptions } from "./schema.ts";
@@ -29,7 +30,7 @@ export async function scrollToLoad(page: Page, options: ScrollOptions, budgetLef
       document.body.scrollBy(0, distance);
     }, Math.round(before.viewport * scrollStepFraction)).catch(() => undefined);
     steps += 1;
-    await Bun.sleep(options.step_wait_ms);
+    await sleep(options.step_wait_ms);
     position = await measure(page);
     if (position === undefined) break;
     stable = position.height <= before.height && position.offset <= before.offset ? stable + 1 : 0;
@@ -47,7 +48,7 @@ async function settleHeight(page: Page, budgetLeft: () => boolean): Promise<void
     if (position === undefined) return;
     same = position.height === last ? same + 1 : 0;
     last = position.height;
-    await Bun.sleep(heightPollMs);
+    await sleep(heightPollMs);
   }
 }
 

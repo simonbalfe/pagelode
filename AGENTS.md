@@ -28,6 +28,6 @@ PageLode is the Go-first successor experiment for OpenExtract.
 ## Validation
 
 - Run `go test ./...`, `go vet ./...`, and `go test -race ./...` after Go changes.
-- Run `bun run check` under `browser-service/` after TypeScript changes.
+- Run `npm run check` under `browser-service/` after TypeScript changes.
 - Run `make smoke` after cross-boundary changes.
 

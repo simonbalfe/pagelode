@@ -16,7 +16,7 @@ generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
 ---
 # Browser routing
 
-This document describes exactly how PageLode decides whether a page needs a browser. Every browser runs in the single Bun browser service (`browser-service/`). [architecture.md](architecture.md) gives the overview; this page is the rule-by-rule breakdown.
+This document describes exactly how PageLode decides whether a page needs a browser. Every browser runs in the single Node browser service (`browser-service/`). [architecture.md](architecture.md) gives the overview; this page is the rule-by-rule breakdown.
 
 Three pathways make the decision:
 
@@ -34,6 +34,7 @@ Extraction and email loading use the same classifier (`fetch.Classify`) and rout
 |---|---|---|---|
 | `replay` | `bogdanfinn/tls-client` with a browser-harvested session: same proxy IP, cookies, and Chrome headers | Cheapest | Tried first when a browser render has recorded a clearance for the host; see [clearance replay](browser-service.md#clearance-replay) |
 | `tls` | `bogdanfinn/tls-client` with a Chrome TLS profile | Cheapest | Tried unless a route is remembered |
+| `lightpanda` | [Lightpanda](browser-service.md#lightpanda) in the browser service (`engine: "lightpanda"`), one short-lived process per render | Low | JavaScript shells and incomplete HTTP pages, before Chrome; never blocked pages |
 | `patchright` | Patchright in the browser service, called over HTTP by `browser` through the challenge `Solver` (`browser.Solver`), which solves Google `/sorry` and DataDome challenges reported by the service when `CAPSOLVER_API_KEY` is set | High | JavaScript shells, challenge pages, protected domains, and every other HTTP failure |
 | `capsolver` | CapSolver `AntiCloudflareTask`, then tls-client fetches the solved page through the same sticky proxy | Highest | Optional last resort; needs `CAPSOLVER_API_KEY` and a sticky authenticated proxy |
 
@@ -56,8 +57,11 @@ The cookies and user agent from the HTTP attempt are passed to each browser fall
 | 9 | HTML that cannot be parsed | `retryable` |
 | 10 | No `<body>` | `needs_render` (score 10) |
 | 11 | Under 2,500 visible characters and a short block pattern in the first 30,000 bytes | `blocked` |
-| 12 | Render score ≥ 10 | `needs_render` |
-| 13 | Everything else | `accept` |
+| 12 | Rendered by Patchright, and the title matches a dead-page title | `dead` |
+| 13 | Rendered by Patchright | `accept` |
+| 14 | Render score ≥ 10 | `needs_render` |
+| 15 | The title matches a dead-page title | `dead` |
+| 16 | Everything else | `accept` |
 
 Challenge signal reasons are "<vendor> challenge remained after browser settling", "Cloudflare challenge header", and "challenge URL __cf_chl_". HTTP documents carry response headers; browser documents carry the last main-frame document's headers.
 
@@ -75,6 +79,7 @@ Visible text is the `<body>` text with `script`, `style`, `noscript`, `svg`, and
 | Imperva challenge | `_Incapsula_Resource` or `Incapsula incident ID` |
 | Google JavaScript wall | `emsg=SG_REL` query parameter |
 | Sucuri firewall | `Sucuri WebSite Firewall` |
+| Anubis challenge | `id="anubis_challenge"`, or the title `Making sure you're not a bot` |
 
 ### Short block patterns
 
@@ -86,8 +91,20 @@ These patterns are checked only when the page has under 2,500 visible characters
 | Human verification | `please verify you are human`, or `verifying that you are human` |
 | Access denial | `access denied`, `pardon our interruption`, or `request unsuccessful` |
 | CAPTCHA challenge | `class="g-recaptcha"`, `class="h-captcha"`, or `complete the captcha` |
+| LiteSpeed bot verification | `id="lsrecaptcha-form"`, or `verifying that you are not a robot` |
 
 All patterns are case-insensitive.
+
+### Dead-page titles
+
+Pages that answer `200` but are not the requested page are `dead`, so they stop the waterfall instead of being returned as content or rendered. The title is the browser's when it reports one, otherwise the HTML `<title>`. A JavaScript shell is scored first, so a shell whose placeholder title looks like an error still renders.
+
+| Label | Match |
+|---|---|
+| Soft 404 title | Starts with `404` or `Error 404`; `404` followed within 30 characters by `not found`; `page not found`; or the Spanish, German, French, Italian, Russian, Dutch, or Polish equivalent |
+| Parked domain title | `<domain> for sale` or `<domain> is for sale` at the start, `domain for sale`, `your domain is expired`, `this domain has expired`, `this domain is parked`, or `this domain may be for sale` |
+
+"Cars for sale" and similar listing titles do not match, because the parked-domain rule needs a domain name before `for sale` or the word `domain`.
 
 ### Render score
 
@@ -122,11 +139,17 @@ flowchart TD
 
     TLS -- usable --> Done
     TLS -- dead --> Dead
-    TLS -- "blocked, needs_render, retryable, error, or no content" --> P[Browser service: patchright]
-    TLS -- "usable but thin, or a client-rendered app (held)" --> P
+    TLS -- "certificate rejected" --> Failed
+    TLS -- "blocked, retryable, or other error" --> P[Browser service: patchright]
+    TLS -- "needs_render, no content, thin, or a client-rendered app (held)" --> LP[Browser service: lightpanda]
 
-    P -- "usable, and longer than any held HTTP content" --> Done
-    P -- "usable but shorter than the held HTTP content" --> Held[Return held HTTP content]
+    LP -- "usable, not thin, and outweighs any held HTTP content" --> Done
+    LP -- "usable, adds nothing to a held client-app page" --> Held[Return held HTTP content]
+    LP -- dead --> Dead
+    LP -- "error, unusable, thin, or not longer than a held thin page" --> P
+
+    P -- "usable, and outweighs any held HTTP content" --> Done
+    P -- "usable but adds nothing to the held HTTP content" --> Held
     P -- dead --> Dead
     P -- "error or unusable, HTTP content held" --> Held
     P -- "error or unusable, nothing held" --> CS
@@ -138,21 +161,25 @@ flowchart TD
 1. **Clearance replay.** When a browser render has stored a clearance for the host, tls-client replays it (provider `replay`). Usable content is returned and `dead` stops the waterfall. Anything else forgets the clearance and continues.
 2. **Remembered route.** When the host has a remembered `patchright` route or matches a protected domain, the browser service runs first. Content is returned if usable, `dead` stops the waterfall, and anything else, including a transport error, goes to CapSolver. The HTTP step never runs.
 3. **HTTP.** `tls-client` loads the page and the classifier sorts the result.
-4. **Usable content.** The result is `accept` and content extraction produced something. For text, the body must not be blank. For HTML, `extract.HTML` must return non-blank Markdown. Any other content type, PDF included, is not usable.
+4. **Usable content.** The result is `accept` and content extraction produced something. For text, the body must not be blank. For a PDF, the text extracted from it must not be blank; a scanned PDF without a text layer has none. For HTML, `extract.HTML` must return non-blank Markdown. Any other content type is not usable.
 5. **Routing from the HTTP result.**
    - `dead` stops the waterfall.
-   - `blocked`, `needs_render`, and `retryable` go to the browser service with the HTTP session.
-   - A transport error goes to the browser service.
-   - An `accept` result whose content extraction comes back empty also goes to the browser service.
-   - An `accept` result that may be incomplete is held and the browser service renders the page too. It may be incomplete when it is thin (under 500 readable characters with three or more `script[src]` tags; attempt outcome `thin`) or when the page is a client-rendered app whose components can fill in after load (attempt detail "client-rendered app; comparing with the browser render"). The app markers are `#__NEXT_DATA__`, `#__NUXT_DATA__`, `[data-reactroot]`, `[data-react-root]`, `#__next`, `#__nuxt`, `#root`, `#app`, `react-app`, `react-partial`, `astro-island`, `[ng-version]`, and inline `self.__next_f` or `window.__NUXT__` data. Client-app holding needs a configured browser service.
-6. **Browser service.** Usable content is returned, unless HTTP content is held and is longer than the rendered page's Markdown; then the held HTTP content is returned (patchright attempt detail "rendered page has less content than HTTP; kept HTTP"). `dead` stops the waterfall. Anything else returns the held HTTP content when there is one and otherwise escalates to CapSolver.
-7. **CapSolver.** If it is not configured, was already tried, or HTTP content is held (HTTP was answered, so there is no challenge to solve), CapSolver is skipped and the result is the held content or `failed`. Otherwise its result is returned if usable, `dead` if dead, and `failed` in every other case.
+   - `blocked` and `retryable` go to Chrome (`patchright`) with the HTTP session.
+   - A certificate the HTTP client rejects (unknown authority, wrong host name, or expired) ends the waterfall as `failed`; Chrome rejects the same certificates. Every other transport error goes to Chrome.
+   - `needs_render` goes to Lightpanda first.
+   - An `accept` result whose content extraction comes back empty also goes to Lightpanda first.
+   - An `accept` result that may be incomplete is held and rendered too, by Lightpanda first. It may be incomplete when it is thin (under 500 readable characters with three or more `script[src]` tags; attempt outcome `thin`) or when the page is a client-rendered app whose components can fill in after load (attempt detail "client-rendered app; comparing with the browser render"). The app markers are `#__NEXT_DATA__`, `#__NUXT_DATA__`, `[data-reactroot]`, `[data-react-root]`, `#__next`, `#__nuxt`, `#root`, `#app`, `react-app`, `react-partial`, `astro-island`, `[ng-version]`, and inline `self.__next_f` or `window.__NUXT__` data. Client-app holding needs a configured browser service.
+6. **Lightpanda.** Skipped when `PAGELODE_LIGHTPANDA_TIMEOUT_MS` is `0`. Its HTML is classified like an HTTP page, so a shell it could not fill in is still `needs_render`. `dead` stops the waterfall. Usable content is returned when it is not thin and outweighs any held HTTP content (see the next rule). When a held client-app page is not outweighed, the held HTTP content is returned without Chrome (attempt detail "rendered page adds no meaningful content to HTTP; kept HTTP"). When a held thin page is not outweighed, Chrome renders it (attempt detail "rendered page has no more content than HTTP; trying Chrome"). Everything else, including errors, timeouts, and `blocked`, goes on to Chrome with the original HTTP session. A Lightpanda result records no route and no clearance.
+7. **Chrome.** Usable content is returned when it outweighs any held HTTP content; otherwise the held HTTP content is returned (patchright attempt detail "rendered page adds no meaningful content to HTTP; kept HTTP"). `dead` stops the waterfall. Anything else returns the held HTTP content when there is one and otherwise escalates to CapSolver.
+8. **CapSolver.** If it is not configured, was already tried, or HTTP content is held (HTTP was answered, so there is no challenge to solve), CapSolver is skipped and the result is the held content or `failed`. Otherwise its result is returned if usable, `dead` if dead, and `failed` in every other case. A `failed` result names the last engine that ran as its `provider`.
 
 ### Rules
 
 - **Each provider runs at most once per request.**
-- **Browser limit.** Go sends at most `PAGELODE_BROWSER_NODE_SLOTS` renders to each browser service node at once; the service's own queue (`BROWSER_SERVICE_CONCURRENCY`, `BROWSER_SERVICE_MAX_WAITING`) limits it too. Its `429 saturated` reply becomes `fetch.ErrSaturated` in Go and counts as an `error` attempt; an unreachable node set becomes `limit.ErrUnavailable`, and a cancelled context also counts as an `error` attempt. The waterfall then moves on to the next step.
-- **Route learning.** A browser result that is returned records `patchright` for the hostname, valid for `PAGELODE_ROUTE_TTL`, and records the browser session as the host's clearance. HTTP, replay, and CapSolver successes are not recorded, and neither is a render that lost to held HTTP content.
+- **Outweighing held content.** A render replaces a held client-app page only when its Markdown is at least 200 characters and 10% longer. On a 10,000-URL Common Crawl run, 289 of the 540 renders that replaced held HTTP content added under 200 characters or under 10%, and when Lightpanda found nothing new, Chrome added meaningful content on 9 of 170 pages. A render replaces a held thin page when its Markdown is longer at all.
+- **Browser limits.** Go sends at most `PAGELODE_BROWSER_NODE_SLOTS` Chrome renders and, separately, `PAGELODE_LIGHTPANDA_NODE_SLOTS` Lightpanda renders to each browser service node at once, so cheap Lightpanda renders never wait behind slow Chrome renders. The service queues each engine separately too (`BROWSER_SERVICE_CONCURRENCY` for Chrome, `BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY` for Lightpanda, `BROWSER_SERVICE_MAX_WAITING` for each queue). Its `429 saturated` reply becomes `fetch.ErrSaturated` in Go and counts as an `error` attempt; an unreachable node set becomes `limit.ErrUnavailable`, and a cancelled context also counts as an `error` attempt. The waterfall then moves on to the next step.
+- **Route learning.** A Chrome result that is returned records `patchright` for the hostname, valid for `PAGELODE_ROUTE_TTL`, and records the browser session as the host's clearance. HTTP, replay, Lightpanda, and CapSolver successes are not recorded, and neither is a render that lost to held HTTP content.
+- **Batch and other loaders.** `extract batch` hands pages to its browser stage without the HTTP verdict, so that stage renders with Chrome directly. Email finding, discovery, `map`, and Google search also use Chrome only.
 - **Evidence.** Every attempt is recorded with its provider, outcome, status, duration, classification, reason, and render score.
 
 ## Route memory

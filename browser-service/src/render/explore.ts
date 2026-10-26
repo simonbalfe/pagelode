@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Page } from "patchright";
 import type { Log } from "../shared/log.ts";
 import { scrollToLoad } from "./scroll.ts";
@@ -203,7 +204,7 @@ async function clickStashedTarget(page: Page): Promise<boolean> {
   const approach = await page.evaluate(measureStashedTarget, targetStash).catch(() => null);
   if (approach === null) return false;
   await page.mouse.move(approach.left + approach.width * 0.5, approach.top + approach.height * 0.5, { steps: 6 + Math.floor(Math.random() * 7) });
-  await Bun.sleep(100 + Math.floor(Math.random() * 150));
+  await sleep(100 + Math.floor(Math.random() * 150));
   const rect = await page.evaluate(measureStashedTarget, targetStash).catch(() => null);
   if (rect === null) return false;
   const x = rect.left + rect.width * (0.45 + Math.random() * 0.1);

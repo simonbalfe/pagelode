@@ -57,7 +57,7 @@ func newClient(t *testing.T, baseURL, token, proxyURL string) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := New([]string{baseURL}, token, 500*time.Millisecond, 4, identities)
+	client, err := New([]string{baseURL}, token, 500*time.Millisecond, 4, 4, identities)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func newClient(t *testing.T, baseURL, token, proxyURL string) *Client {
 
 func TestNewRejectsInvalidURL(t *testing.T) {
 	for _, baseURL := range []string{"", "127.0.0.1:8090", "ftp://host", "http://"} {
-		if _, err := New([]string{baseURL}, "", 0, 4, nil); err == nil {
+		if _, err := New([]string{baseURL}, "", 0, 4, 4, nil); err == nil {
 			t.Errorf("New(%q) error = nil, want error", baseURL)
 		}
 	}
@@ -362,7 +362,7 @@ func closedNode(t *testing.T) string {
 
 func TestRenderFailsOverToReachableNode(t *testing.T) {
 	live, requests := fakeService(t, http.StatusOK, `{"status_code":200}`)
-	client, err := New([]string{closedNode(t), live.URL}, "", 0, 1, nil)
+	client, err := New([]string{closedNode(t), live.URL}, "", 0, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +383,7 @@ func TestRenderFailsOverToReachableNode(t *testing.T) {
 }
 
 func TestRenderWithoutReachableNodeIsUnavailable(t *testing.T) {
-	client, err := New([]string{closedNode(t), closedNode(t)}, "", 0, 1, nil)
+	client, err := New([]string{closedNode(t), closedNode(t)}, "", 0, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestNodeSlotsBoundConcurrentRenders(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	client, err := New([]string{server.URL}, "", 0, 1, nil)
+	client, err := New([]string{server.URL}, "", 0, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

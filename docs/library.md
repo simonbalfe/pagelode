@@ -25,7 +25,7 @@ The packages under `pkg/` are importable; `internal/` holds the app's CLI, HTTP 
 | Package | Contents |
 |---|---|
 | `fetch` | Loader-neutral documents, sessions, and captures; the profiled HTTP loader (`NewHTTPClient`); classification; the HTTP-then-browser waterfall with per-host routes and clearances; HTML-to-Markdown extraction (`ExtractHTML`); the bounded concurrency `Limiter` |
-| `browser` | Client for the Bun browser service, which must be running from `browser-service/`; identities, proxy URL templates, the challenge `Solver`, and the CapSolver client |
+| `browser` | Client for the Node browser service, which must be running from `browser-service/`; identities, proxy URL templates, the challenge `Solver`, and the CapSolver client |
 | `sitemap` | Site mapping, script endpoint scanning, simhash near-duplicate detection, URL shapes and templates |
 | `discovery` | Data-endpoint discovery from browser captures and HAR files |
 | `emails` | Email-finding crawl |

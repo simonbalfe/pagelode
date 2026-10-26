@@ -28,7 +28,8 @@ PageLode has two processes: the Go service (`PAGELODE_*` variables) and the brow
 | `PAGELODE_BROWSER_URL` | `http://127.0.0.1:8090` | Base URL of the browser service (`http` or `https`). A comma-separated list spreads renders over several browser service nodes |
 | `PAGELODE_BROWSER_TOKEN` | empty | Bearer token sent to every browser service node; must match `BROWSER_SERVICE_TOKEN` |
 | `PAGELODE_BROWSER_IDENTITIES` | `4` | Browser identities, each with its own Chrome and proxy session. Hosts are spread over them by a stable hash, each rotates on its own, and identity `n` renders on node `n` modulo the node count. Several identities keep one wedged Chrome from stalling every render |
-| `PAGELODE_BROWSER_NODE_SLOTS` | `16` | Renders PageLode sends to one browser service node at once; match that node's `BROWSER_SERVICE_CONCURRENCY` |
+| `PAGELODE_BROWSER_NODE_SLOTS` | `16` | Chrome renders PageLode sends to one browser service node at once; match that node's `BROWSER_SERVICE_CONCURRENCY` |
+| `PAGELODE_LIGHTPANDA_NODE_SLOTS` | `16` | Lightpanda renders PageLode sends to one browser service node at once, separate from the Chrome slots; match that node's `BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY` |
 | `PAGELODE_DATABASE_URL` | empty | Postgres URL (`postgres://` or `postgresql://`) for learned routes, clearances, identity generations, the Google cookie pool, `emails --input` results, and the `extract batch` queue; see [database](#database) |
 | `PAGELODE_GOOGLE_COOKIE_SEARCHES` | `40` | Searches one Google cookie serves in `pagelode google`, counting the search that minted it; see [Google search](google.md) |
 | `PAGELODE_PROXY_URL` | empty | Shared HTTP, HTTPS, SOCKS4, or SOCKS5 proxy template for every loader; see [proxies](#proxies) |
@@ -41,8 +42,9 @@ PageLode has two processes: the Go service (`PAGELODE_*` variables) and the brow
 | `PAGELODE_REQUEST_TIMEOUT` | `90s` | Deadline for a complete extraction |
 | `PAGELODE_ROUTE_TTL` | `30m` | Lifetime of a learned hostname route |
 | `PAGELODE_BROWSER_SETTLE_MS` | `2000` | Longest wait for a browser render to go quiet after load, 0–10000 ms; sent as `settle_ms`. Quiet pages return sooner |
+| `PAGELODE_LIGHTPANDA_TIMEOUT_MS` | `10000` | Time limit for the Lightpanda render tried before Chrome on JavaScript shells, 1000–120000 ms; `0` skips Lightpanda and goes straight to Chrome. See [browser routing](browser-routing.md#extraction-waterfall) |
 
-PageLode sends at most `PAGELODE_BROWSER_NODE_SLOTS` renders to each browser service node at once; further renders wait for a slot within their deadline. The service also limits itself (`BROWSER_SERVICE_CONCURRENCY`, `BROWSER_SERVICE_MAX_WAITING`). When its queue is full it answers `429 saturated`; PageLode records an `error` attempt. A node that cannot be reached is skipped for 15 seconds and the render is retried once on the next node; when no node is reachable the render fails with `limit.ErrUnavailable`.
+PageLode sends at most `PAGELODE_BROWSER_NODE_SLOTS` Chrome renders and `PAGELODE_LIGHTPANDA_NODE_SLOTS` Lightpanda renders to each browser service node at once; further renders wait for a slot of their engine within their deadline, so Lightpanda never waits behind Chrome. The service also limits each engine itself (`BROWSER_SERVICE_CONCURRENCY`, `BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY`, `BROWSER_SERVICE_MAX_WAITING`). When its queue is full it answers `429 saturated`; PageLode records an `error` attempt. A node that cannot be reached is skipped for 15 seconds and the render is retried once on the next node; when no node is reachable the render fails with `limit.ErrUnavailable`.
 
 ### Database
 

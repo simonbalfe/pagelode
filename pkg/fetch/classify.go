@@ -90,6 +90,9 @@ func Classify(document Document) Verdict {
 		}
 	}
 	if document.Provider == ProviderPatchright {
+		if reason, ok := deadTitle(document, parsed); ok {
+			return Verdict{Kind: Dead, Reason: reason, VisibleText: visibleLength}
+		}
 		return Verdict{Kind: Accept, Reason: "rendered HTML", VisibleText: visibleLength}
 	}
 
@@ -129,8 +132,24 @@ func Classify(document Document) Verdict {
 	if score >= 10 {
 		return Verdict{Kind: NeedsRender, Reason: strings.Join(reasons, "; "), RenderScore: score, VisibleText: visibleLength}
 	}
+	if reason, ok := deadTitle(document, parsed); ok {
+		return Verdict{Kind: Dead, Reason: reason, RenderScore: score, VisibleText: visibleLength}
+	}
 	clientApp := parsed.Find(clientAppSelector).Length() > 0 || streamedAppData.MatchString(parsed.Find("script:not([src])").Text())
 	return Verdict{Kind: Accept, Reason: "usable HTML", RenderScore: score, VisibleText: visibleLength, ClientApp: clientApp}
+}
+
+func deadTitle(document Document, parsed *goquery.Document) (string, bool) {
+	title := document.Title
+	if title == "" {
+		title = normalizedText(parsed.Find("title").First().Text())
+	}
+	for _, candidate := range patterns.DeadTitles {
+		if candidate.Value.MatchString(title) {
+			return candidate.Label, true
+		}
+	}
+	return "", false
 }
 
 func challengeSignal(document Document) (string, bool) {

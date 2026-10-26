@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Browser service
-description: How the Bun and Hono browser service renders pages, manages identities, sessions, and profiles, and exposes its HTTP and CDP API.
+description: How the Node and Hono browser service renders pages, manages identities, sessions, and profiles, and exposes its HTTP and CDP API.
 tags: [browser, patchright, api, identities]
 sources:
   - resource: ../browser-service/src/
@@ -14,7 +14,7 @@ generated: { by: human:simon, at: 2026-10-25T22:35:43Z }
 ---
 # Browser service
 
-The browser service runs every browser for PageLode; Go has no browser of its own. It is a separate Bun + Hono application in [`browser-service/`](../browser-service) with its own image, so browser capacity scales independently of the Go core and agents can drive browsers directly over CDP.
+The browser service runs every browser for PageLode; Go has no browser of its own. It is a separate Node + Hono application in [`browser-service/`](../browser-service) with its own image, so browser capacity scales independently of the Go core and agents can drive browsers directly over CDP. Node runs the TypeScript sources directly through type stripping, so there is no build step.
 
 ## Where it fits
 
@@ -23,7 +23,7 @@ flowchart LR
     Caller[API client / CLI] --> Core[PageLode core, Go]
     Agent[Agent or script] -->|CDP over WebSocket| Service
     Core -->|tls-client: HTTP, replay, CapSolver| Web[Target sites]
-    Core -->|"POST /v1/render"| Service[Browser service, Bun + Hono]
+    Core -->|"POST /v1/render"| Service[Browser service, Node + Hono]
     Service --> Chrome[Google Chrome via Patchright]
     Chrome --> Web
 ```
@@ -42,7 +42,7 @@ The service returns browser facts (HTML, status, headers, cookies, a remaining c
 
 | How | Command | Browser |
 |---|---|---|
-| Local development | `make run-browser` (or `bun src/server.ts` in `browser-service/`) | Your installed Google Chrome with a visible window |
+| Local development | `make run-browser` (or `node src/server.ts` in `browser-service/`) | Your installed Google Chrome with a visible window |
 | Docker | `docker build -f browser-service/Dockerfile -t pagelode-browser-service .` from the repository root, so the image can copy `signatures/` | Google Chrome, headed, on a virtual display |
 | Both services | `BROWSER_SERVICE_TOKEN=… docker compose up` | `pagelode` calls `browser` at `http://browser:8090` |
 
@@ -54,7 +54,7 @@ Each feature folder owns its routes, request schema, and logic. `app.ts` only co
 
 | Path | Owns |
 |---|---|
-| `src/server.ts` | Entry point: config, wiring, `Bun.serve`, graceful shutdown |
+| `src/server.ts` | Entry point: config, wiring, `@hono/node-server` with a `ws` WebSocket server for the CDP relay, graceful shutdown |
 | `src/app.ts` | Hono app: error format, health, auth, body limit, feature routers under `/v1`, dashboard |
 | `src/config.ts` | `BROWSER_SERVICE_*` environment |
 | `src/render/` | `POST /v1/render`: `schema.ts`, `renderer.ts` (identity or profile, limiter, deadline), `page.ts` (one page render, settle, `wait_for`, headers), `challenge.ts` (signal-based detection and settling from `signatures.json`), `datadome.ts` (waits for DataDome's device check), `capture.ts` (network capture), `replay.ts` (headers and cookies for HTTP replay) |
@@ -99,6 +99,7 @@ Errors always look like `{"error":{"code","message"}}`.
 
 | Field | Default | Notes |
 |---|---|---|
+| `engine` | `chrome` | `chrome` renders in a warm Patchright Chrome. `lightpanda` renders in a fresh [Lightpanda](#lightpanda) process; it takes no `capture`, `explore`, `scroll`, `profile`, or `identity` |
 | `url` | required | `http` or `https` |
 | `timeout_ms` | `45000` | 1,000 to 120,000 |
 | `wait_until` | `domcontentloaded` | `commit`, `domcontentloaded`, `load`, `networkidle` |
@@ -116,15 +117,28 @@ Errors always look like `{"error":{"code","message"}}`.
 
 The response contains `status_code`, `final_url`, `title`, `html` (the DOM after JavaScript), `user_agent`, `headers`, `cookies`, `replay`, and, when present, `challenge`, `wait_for_matched`, `traffic`, and `explored_urls`.
 
+- `cookies` are the browser's cookies that apply to the requested URL or the final URL. An identity's browser is shared by every site it renders, so cookies from other sites are left out.
 - `headers` are the response headers of the last main-frame document.
 - `challenge` is set when a challenge remains after settling: `{vendor, url?, sitekey?, data_s?}` with `vendor` `cloudflare`, `datadome` (with the captcha frame `url`), or `recaptcha` (with `sitekey` and `data_s`). Only pages with a challenge hint are checked, so pages without one never carry `challenge`.
 - `wait_for_matched` is returned only when `wait_for` was sent.
 - `explored_urls` is returned only when `explore` was sent; see [Exploring a page](#exploring-a-page).
 - `replay` holds the identity key, the exact proxy URL, and Chrome's own request headers (`user-agent`, `accept`, `accept-language`, `sec-ch-ua`, `sec-ch-ua-mobile`, `sec-ch-ua-platform`).
 - Every render has a hard deadline of `timeout_ms` + 15 s. When it expires only that render's page is closed and the render fails with `504`; other renders on the identity carry on. If the page does not close within 10 s the browser counts as wedged: it takes no new renders, closes once its other renders finish, and the next render relaunches it.
-- Renders beyond `BROWSER_SERVICE_CONCURRENCY` queue; beyond `BROWSER_SERVICE_MAX_WAITING` they get `429`. This is the only browser limit; Go maps `429 saturated` to `fetch.ErrSaturated`.
+- Chrome renders beyond `BROWSER_SERVICE_CONCURRENCY` queue, and Lightpanda renders beyond `BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY` queue separately, so a cheap Lightpanda render never waits behind Chrome. Beyond `BROWSER_SERVICE_MAX_WAITING` in either queue they get `429`; Go maps `429 saturated` to `fetch.ErrSaturated`.
 
-Go always sends `settle_ms` (from `PAGELODE_BROWSER_SETTLE_MS`) and its capture limits (`fetch.MaxCapture*`: 200 requests, 256 KiB, 2 MiB). Anonymous Go renders also send an `identity` key and a concrete `proxy_url`.
+### Lightpanda
+
+[Lightpanda](https://github.com/lightpanda-io/browser) (pinned to 1.0.2) is a headless browser with JavaScript (V8) and a DOM but no layout or rendering, so it uses a fraction of Chrome's memory. Go uses it to render JavaScript shells before falling back to Chrome; see [browser routing](browser-routing.md#extraction-waterfall).
+
+Each render runs `lightpanda fetch --json --dump html` as its own process and exits, so nothing stays in memory between renders and no state is shared between sites.
+
+- **Waiting.** With `settle_ms` above 0 it waits for network idle; otherwise it waits for `wait_until`. `timeout_ms` caps all waiting, including the document itself; a page that has not arrived by then fails with `502`. The process is killed 7 s after `timeout_ms`.
+- **Request.** `proxy_url` becomes `--http-proxy`, `cookies` are loaded from a temporary file, and `wait_for` becomes `--wait-selector`.
+- **Response.** `title` and `user_agent` are empty, `replay.headers` is empty (so Go never stores a Lightpanda render as a clearance), and `cookies` are those the page set during the render. Navigation failures (DNS, TLS, refused connections) and Lightpanda's own bot-challenge detection return `502 render_failed` with Lightpanda's reason, such as `lightpanda: BotChallenge`.
+- **Identity.** Its user agent is `Lightpanda/<version>` and cannot claim to be Chrome, so bot-protected sites block it. Go therefore never sends it pages that HTTP already found blocked.
+- **Binary.** `BROWSER_SERVICE_LIGHTPANDA_PATH`, `lightpanda` on `PATH` by default. The Docker image installs it at `/usr/local/bin/lightpanda` with a pinned checksum; `make setup` downloads it to `bin/lightpanda` and `make run-browser` points the service at it. Telemetry is disabled.
+
+Go always sends `settle_ms` (from `PAGELODE_BROWSER_SETTLE_MS`) and its capture limits (`fetch.MaxCapture*`: 200 requests, 256 KiB, 2 MiB). Anonymous Go Chrome renders also send an `identity` key and a concrete `proxy_url`; Lightpanda renders send the identity's `proxy_url` only.
 
 ### Waiting for the page
 
@@ -219,6 +233,7 @@ flowchart TD
 - **Persona.** With an HTTP(S) proxy the service looks up the exit IP through that proxy. The country selects languages (for example GB gives `en-GB, en-US, en`) and the timezone comes from the lookup. They are applied natively: `TZ` and `LANG` in Chrome's environment, `--lang`, and `intl.accept_languages` in the profile. Nothing is emulated with JavaScript, because Cloudflare detects emulated values.
 - **WebRTC.** With a proxy, the profile sets `webrtc.ip_handling_policy` to `disable_non_proxied_udp`, so WebRTC cannot reveal the server's real IP.
 - **Pool.** Up to `BROWSER_SERVICE_MAX_IDENTITIES` browsers stay warm; the least recently used idle one is closed when a new identity is needed. Its profile stays on disk, so cookies such as `cf_clearance` survive.
+- **Memory.** An identity's Chrome closes after `BROWSER_SERVICE_IDENTITY_IDLE_MS` without renders, and is restarted once it has served `BROWSER_SERVICE_IDENTITY_MAX_RENDERS` renders and has none in progress, which drops the renderer processes and service workers it has built up. The next render relaunches it on the same profile. Every Chrome blocks service workers, caps its disk cache at `BROWSER_SERVICE_DISK_CACHE_MB`, and shares `BROWSER_SERVICE_SHARED_RENDERERS` renderer processes across all its tabs (`--renderer-process-limit` with site isolation off). See [memory measurements](#memory-measurements).
 - **Launches.** One launch at a time per identity; concurrent renders wait for it. A profile directory never has two Chromes: a relaunch waits until the previous browser has exited, and a browser is only closed when no render is using it. A launch is bounded at 30 s and a close at 15 s, after which the browser's process group is killed (pid from the profile's `SingletonLock`). A failed launch fails every render waiting on it at once with `502 render_failed` (`browser launch for identity "<key>" failed: …`); the next render starts a fresh launch.
 
 ## Clearance replay
@@ -252,7 +267,7 @@ flowchart LR
 
 ## Fingerprint
 
-The Docker image runs real Google Chrome with a normal window on a virtual Linux desktop, because headless Chrome fails bot checks. Each surface below was measured inside the container with a probe page.
+The Docker image runs real Google Chrome with a normal window on a virtual Linux desktop, because headless Chrome fails bot checks. Each surface below was measured inside the container with a probe page, on the Debian bookworm image; the image moved to trixie for Lightpanda on 26 October 2026 and these values have not been re-measured since.
 
 | Surface | How the image provides it | Measured |
 |---|---|---|
@@ -277,6 +292,12 @@ Some values are the same for every identity in one container: canvas and audio h
 | `BROWSER_SERVICE_MAX_WAITING` | `100` | Queued renders before `429` |
 | `BROWSER_SERVICE_MAX_SESSIONS` | `4` | Open CDP sessions |
 | `BROWSER_SERVICE_MAX_IDENTITIES` | `8` | Warm render identities |
+| `BROWSER_SERVICE_IDENTITY_IDLE_MS` | `120000` | Close an identity's Chrome after this long without renders; `0` keeps it open |
+| `BROWSER_SERVICE_IDENTITY_MAX_RENDERS` | `200` | Restart an identity's Chrome after this many renders, once it is idle; `0` never restarts it |
+| `BROWSER_SERVICE_SHARED_RENDERERS` | `4` | Renderer processes per Chrome, shared by all its tabs, with site isolation off; `0` keeps Chrome's one process per site |
+| `BROWSER_SERVICE_DISK_CACHE_MB` | `32` | Chrome HTTP cache size per profile; `0` uses Chrome's default |
+| `BROWSER_SERVICE_LIGHTPANDA_PATH` | `lightpanda` | Lightpanda binary for `engine: "lightpanda"` |
+| `BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY` | `16` | Lightpanda renders at once, in their own queue apart from Chrome |
 | `BROWSER_SERVICE_HEADLESS` | `false` | Headless Chrome is launched with its headed user agent: the service reads Chrome's user agent once from a throwaway headless launch and passes it with `HeadlessChrome/` replaced by `Chrome/` as `--user-agent`, which Google search accepts. Other headless signals remain; keep it off for Cloudflare-protected sites |
 | `BROWSER_SERVICE_CHANNEL` | `chrome` on macOS and Windows, bundled Chromium on Linux | `chrome` in the Docker image |
 | `BROWSER_SERVICE_EXECUTABLE_PATH` | empty | Explicit browser binary |
@@ -339,8 +360,30 @@ Measured on 19 October 2026 on the same Mac, home IP, headless bundled Chromium,
 | 32 static renders, 8 at once | 12.2 pages/s | 25.0 pages/s |
 
 - MDN is still loading scripts or changing its DOM after 500 ms, so the quiet wait runs longer than the old fixed wait did.
-- Live checks through `pagelode` with headed Chrome: the scrapingcourse Cloudflare challenge (403 with `cf-mitigated`) still settled and returned content, the antibot challenge returned content in about 0.6 s, and `scripts/stealth-check.sh` passed.
+- Live checks through `pagelode` with headed Chrome: the scrapingcourse Cloudflare challenge (403 with `cf-mitigated`) still settled and returned content, the antibot challenge returned content in about 0.6 s, and `scripts/stealth-check.sh` passed. On 26 October 2026 its newer `storagePartitioning` check is red: Playwright launches Chrome with `ThirdPartyStoragePartitioning` disabled, with or without the memory settings.
 - The scrapingcourse JavaScript-rendering page renders its products within the quiet wait (about 0.7 s), but the rendered page has only about 380 visible characters, so Go's classifier still calls it `needs_render`. That is a classifier threshold, not the wait.
+
+### Memory measurements
+
+Measured on 26 October 2026 on the same Mac, home IP, headless Google Chrome, 100 distinct sites sampled from `data/cc-10k.txt`, 16 renders at once. Memory is the summed RSS of the service and its child processes, which double-counts shared pages on macOS, so compare rows rather than reading absolute values.
+
+Chrome settings, one persistent context, images, media, and fonts blocked:
+
+| Setting | Pages loaded | Peak MB | Renderer processes at peak | MB after the last page closed |
+|---|---:|---:|---:|---:|
+| Chrome defaults | 93 | 5,906 | 35 | 1,575 |
+| Service workers blocked | 93 | 5,422 | 31 | 1,166 |
+| Site isolation off | 93 | 4,653 | 24 | 1,440 |
+| `--renderer-process-limit=4` alone | 93 | 5,612 | 33 | 1,383 |
+| All three (the service default) | 93 | 3,524 | 6 | 1,321 |
+
+The renderer limit does little on its own because site isolation forces a process per site. Turning site isolation off changed no result of `scripts/stealth-check.sh`.
+
+The service as Go calls it (4 identities, `block_resources`), before and after these defaults: peak 9,184 MB → 6,675 MB, 3 s after the last render 5,097 MB → 1,617 MB, and 115 MB once the idle close shut the four Chromes (`BROWSER_SERVICE_IDENTITY_IDLE_MS=5000` for the test). Wall time stayed at 63–64 s and the same pages loaded.
+
+Lightpanda on the same 100 sites (`engine: "lightpanda"`, `timeout_ms` 10,000): 91 rendered, 26 s wall time against Chrome's 63 s, 1,471 MB peak for the service and 16 Lightpanda processes. The 9 failures were 2 unresolvable hosts, 1 refused connection, 1 TLS verification failure, 1 empty reply, 1 `BotChallenge`, and 3 pages (one a PDF) that had not loaded within 10 s.
+
+End to end through `pagelode serve` (100 `/extract` calls, 16 at once): with Lightpanda first, Chrome rendered 6 pages instead of 16 and Lightpanda served 10. Both runs returned 89 `ok` results and the same content within 0.1% (542,561 against 543,241 characters). Of the 16 pages sent to Lightpanda, 6 went on to Chrome: 3 shells it left unrendered, 1 thin page, and 2 client-rendered apps where it found no more content than HTTP.
 
 ### Stealth and rendering
 
@@ -422,8 +465,8 @@ Replaying only `__Secure-ENID` from other networks, three searches each:
 
 | Session | Same IP | New IP, same country | New IP, other country | Home IP, no proxy |
 |---|---|---|---|---|
-| IE-1 (`80.233.63.57`) | results | results (`80.233.37.160`) | `/sorry` | `/sorry` |
-| GB-0 (`82.132.233.175`) | results | `/sorry` (`31.94.2.127`) | `/sorry` | `/sorry` |
+| IE-1 (`80.233.x.x`) | results | results (another `80.233.x.x`) | `/sorry` | `/sorry` |
+| GB-0 (`82.132.x.x`) | results | `/sorry` (`31.94.x.x`) | `/sorry` | `/sorry` |
 
 The token worked from another IP in the same `80.233.x.x` range but not from a different GB range. This suggests it is bound to a network or IP range rather than one address, but two sessions are not enough to be sure, and a `/sorry` on a new IP may mean that IP was already flagged. Replay from the harvesting IP until this is measured further.
 
@@ -490,8 +533,8 @@ No cookie expired: `__Secure-ENID` is issued for about 395 days and `AEC` and `S
 | Identity rotation can hang | During the reproducibility run a `DELETE /v1/identities/:key` never returned, stalling the run after round 3 | Fixed on 21 October 2026: closing a browser is bounded at 15 s, then its process group is killed. Not re-measured on the Google run |
 | One identity per PageLode proxy | PageLode sent no `identity`, so all its renders shared one browser and IP, and Go never rotated | Resolved: Go sends `pl-<hash>-g<generation>` keys and rotates after repeated blocks. A pool of identities per country remains future work |
 | Identity browser relaunched under load | One render passing its hard deadline (for example a challenge page that never clears) closed the identity's shared Chrome under every other render, then relaunched it on the same profile while the old one was still closing: `ProcessSingleton` launch failures, `Target page, context or browser has been closed`, and renders stuck behind a failed launch | Fixed on 21 October 2026 (see the **Launches** bullet under [Identities and rotation](#identities-and-rotation)). 240 renders at once, concurrency 16, one identity, local fixture with 20 never-clearing challenge pages and 10 never-answering pages, `timeout_ms` 15,000, two runs before and one after: 169–173 succeeded before, 210 after; `ProcessSingleton` 11–21 → 0; closed context 15–17 → 0; Chrome launches 3 → 1; normal pages failed 34–37 of 190 → 0 |
-| Service exits on a browser dying under open pages | When a Chrome dies under open pages, Patchright can reject internally (`Network.setCacheDisabled: … session closed`) and Bun exits on the unhandled rejection. Seen once while the deadline still closed shared browsers | Open: the service no longer closes a browser that renders are using, but a real Chrome crash can still take the service down |
-| Service crashes after about a dozen Chrome launches | Bun before 1.4 double-closes the extra stdio pipes Patchright gives Chrome (`--remote-debugging-pipe`), so a later launch throws `Failed to connect` (`ENOENT`) in `#createStdioObject` outside any `catch` and the process exits ([oven-sh/bun#30443](https://github.com/oven-sh/bun/issues/30443)). On Bun 1.3.5 `pagelode google --fill-pool`, which launches one Chrome per cookie, crashed the service after 10 to 15 mints every time | Fixed on 25 October 2026 by running Bun 1.4.4 (`oven/bun:1.4.4-debian`): 60 mints, 4 at a time, without a failure at 71 per minute. Run the service locally on Bun 1.4.4 or newer |
+| Service exits on a browser dying under open pages | When a Chrome dies under open pages, Patchright can reject internally (`Network.setCacheDisabled: … session closed`) and the runtime exits on the unhandled rejection. Seen once on Bun while the deadline still closed shared browsers; Node also exits on an unhandled rejection by default | Open: the service no longer closes a browser that renders are using, but a real Chrome crash can still take the service down |
+| Service crashes after about a dozen Chrome launches | Bun before 1.4 double-closes the extra stdio pipes Patchright gives Chrome (`--remote-debugging-pipe`), so a later launch throws `Failed to connect` (`ENOENT`) in `#createStdioObject` outside any `catch` and the process exits ([oven-sh/bun#30443](https://github.com/oven-sh/bun/issues/30443)). On Bun 1.3.5 `pagelode google --fill-pool`, which launches one Chrome per cookie, crashed the service after 10 to 15 mints every time | Gone since 26 October 2026: the service runs on Node, which Patchright targets. 60 renders on 60 fresh identities, 4 at a time, on Node 22.21, launched 60 Chromes without a failure |
 
 ## Next steps
 
