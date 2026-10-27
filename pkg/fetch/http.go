@@ -21,8 +21,10 @@ import (
 
 const (
 	maxResponseBytes       = 12 << 20
+	maxPDFBytes            = 64 << 20
 	maxConcurrentLocations = 8
 	userAgent              = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+	clientHintBrands       = `"Not;A=Brand";v="8", "Chromium";v="150", "Google Chrome";v="150"`
 )
 
 type HTTPClient struct {
@@ -70,16 +72,9 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 	if err != nil {
 		return Document{}, fmt.Errorf("http fetch: request: %w", err)
 	}
-	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
-	closeErr := response.Body.Close()
-	if readErr != nil {
-		return Document{}, fmt.Errorf("http fetch: read response: %w", readErr)
-	}
-	if closeErr != nil {
-		return Document{}, fmt.Errorf("http fetch: close response: %w", closeErr)
-	}
-	if len(body) > maxResponseBytes {
-		return Document{}, fmt.Errorf("http fetch: response exceeds %d bytes", maxResponseBytes)
+	body, err := readBody(response.Body, response.Header.Get("content-type"))
+	if err != nil {
+		return Document{}, err
 	}
 
 	finalURL := targetURL
@@ -90,24 +85,47 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 	if err != nil {
 		return Document{}, fmt.Errorf("http fetch: parse final URL: %w", err)
 	}
+	document := responseDocument(ProviderTLS, response.StatusCode, parsedFinalURL, response.Header.Get("content-type"), responseHeaders(response.Header), body)
+	document.Session = Session{
+		UserAgent: effectiveUserAgent,
+		Cookies:   portableCookies(client.GetCookies(parsedFinalURL), parsedFinalURL.Hostname()),
+	}
+	return document, nil
+}
 
-	contentType := detectContentType(response.Header.Get("content-type"), parsedFinalURL.Path)
-	if gzipResource(response.Header.Get("content-type"), parsedFinalURL.Path) {
+func readBody(reader io.ReadCloser, contentType string) ([]byte, error) {
+	limit := maxResponseBytes
+	if mediaType, _, _ := mime.ParseMediaType(contentType); mediaType == "application/pdf" {
+		limit = maxPDFBytes
+	}
+	body, readErr := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("http fetch: read response: %w", readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("http fetch: close response: %w", closeErr)
+	}
+	if len(body) > limit {
+		return nil, fmt.Errorf("http fetch: response exceeds %d bytes", limit)
+	}
+	return body, nil
+}
+
+func responseDocument(provider Provider, status int, finalURL *url.URL, contentTypeHeader string, headers map[string]string, body []byte) Document {
+	contentType := detectContentType(contentTypeHeader, finalURL.Path)
+	if gzipResource(contentTypeHeader, finalURL.Path) {
 		if unzipped, ok := gunzip(body); ok {
 			body = unzipped
 			contentType = ContentText
 		}
 	}
 	document := Document{
-		Provider:   ProviderTLS,
-		StatusCode: response.StatusCode,
-		FinalURL:   finalURL,
+		Provider:   provider,
+		StatusCode: status,
+		FinalURL:   finalURL.String(),
 		Type:       contentType,
-		Headers:    responseHeaders(response.Header),
-		Session: Session{
-			UserAgent: effectiveUserAgent,
-			Cookies:   portableCookies(client.GetCookies(parsedFinalURL), parsedFinalURL.Hostname()),
-		},
+		Headers:    headers,
 	}
 	switch contentType {
 	case ContentHTML:
@@ -115,9 +133,9 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 	case ContentText:
 		document.Text = strings.TrimSpace(string(body))
 	case ContentPDF:
-		document.Text = pdfText(body)
+		document.Body = body
 	}
-	return document, nil
+	return document
 }
 
 func certificateRejected(err error) bool {
@@ -313,27 +331,20 @@ func (c *HTTPClient) client(target *url.URL, session Session, extra ...tlsclient
 }
 
 func requestHeaders(userAgent string, session Session) http.Header {
-	if !session.Replayable() {
-		return http.Header{
-			"accept":                    {"text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7"},
-			"accept-language":           {"en-GB,en;q=0.9"},
-			"cache-control":             {"no-cache"},
-			"pragma":                    {"no-cache"},
-			"upgrade-insecure-requests": {"1"},
-			"user-agent":                {userAgent},
-			http.HeaderOrderKey:         {"accept", "accept-language", "cache-control", "pragma", "upgrade-insecure-requests", "user-agent"},
-		}
-	}
 	browser := func(name, fallback string) []string {
 		if value := session.Headers[name]; value != "" {
 			return []string{value}
 		}
 		return []string{fallback}
 	}
+	brands, platform := "", ""
+	if session.UserAgent == "" {
+		brands, platform = clientHintBrands, `"macOS"`
+	}
 	return http.Header{
-		"sec-ch-ua":                 browser("sec-ch-ua", ""),
+		"sec-ch-ua":                 browser("sec-ch-ua", brands),
 		"sec-ch-ua-mobile":          browser("sec-ch-ua-mobile", "?0"),
-		"sec-ch-ua-platform":        browser("sec-ch-ua-platform", ""),
+		"sec-ch-ua-platform":        browser("sec-ch-ua-platform", platform),
 		"upgrade-insecure-requests": {"1"},
 		"user-agent":                {userAgent},
 		"accept":                    browser("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"),

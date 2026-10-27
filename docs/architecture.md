@@ -168,7 +168,7 @@ Classification occurs after every attempt and returns one of five states:
 |---|---|---|
 | `accept` | The response contains usable content | Extract it |
 | `needs_render` | The response resembles a JavaScript shell | Try the browser service |
-| `blocked` | The response contains strong challenge evidence | Try the browser service |
+| `blocked` | The response contains strong challenge evidence | On HTTP 403, 429, or 503, retry once with a plain HTTP/1.1 client; otherwise try the browser service |
 | `retryable` | The response failed without proving it is permanently absent | Escalate |
 | `dead` | The target returned 404 or 410, or a `200` page whose title marks it as a soft 404 or a parked domain | Stop |
 
@@ -194,14 +194,15 @@ stateDiagram-v2
 
 Accepted HTML remains in Go for deterministic processing:
 
-1. Parse the document with GoQuery and remove overlays: dialogs, `role="dialog"` and `aria-modal` regions, and cookie-consent containers.
+1. Parse the document with GoQuery, decode protected emails in place (Cloudflare `/cdn-cgi/l/email-protection#…` links and `data-cfemail` elements, including entity-encoded addresses, and Finalsite `insertEmail(id, reversedDomain, reversedUser)` scripts), and remove overlays: dialogs, `role="dialog"` and `aria-modal` regions, and cookie-consent containers.
 2. Attempt article extraction with Readeck's Go Readability implementation.
-3. Build the cleaned page: the body without navigation, asides, scripts, styles, frames, `hidden` elements (except `hidden="until-found"`, which browsers reveal on search), images without alt text, and small `aria-hidden` decorations; `aria-hidden` regions with 200 or more characters stay because frameworks wrap real content in them. Page-level `header` and `footer` elements go, but ones inside or containing `main`, `article`, or `[role=main]` stay, because they carry titles, bylines, and sometimes the whole page. Forms under 500 characters (search, sign-in, newsletter) go; larger forms stay, because some frameworks wrap the whole page in one.
+3. Build the cleaned page: the body without navigation, asides, scripts, styles, frames, `hidden` elements (except `hidden="until-found"`, which browsers reveal on search), images without alt text, and small `aria-hidden` decorations; `aria-hidden` regions with 200 or more characters stay because frameworks wrap real content in them. Page-level `header` and `footer` elements go, but ones inside or containing `main`, `article`, or `[role=main]` stay, because they carry titles, bylines, and sometimes the whole page. A form is dropped only when it holds under half the body's text, so ASP.NET WebForms pages that wrap the whole body in one `<form>` survive. Contacts removed here come back in step 7.
 4. In `auto` mode, return the cleaned page, so tables, captions, references, listings, and sections that Readability discards are kept. Readability's article is returned instead only when the cleaned page is shorter than the article and holds under 80% of its words, which happens when a site puts its content in a region the cleaning removes. `article` always returns the article and `full` always returns the cleaned page. An article under 250 characters counts as no article.
 5. Resolve every link against the page URL and convert tables to Markdown tables.
-6. Add selected JSON-LD and page-description facts.
-7. Collect, normalize, deduplicate, and sort up to 100 same-site links.
-8. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
+6. Add selected JSON-LD and page-description facts, including a `Contact:` line for any node (or nested `contactPoint`, `employee`, `member`, `department`, `subOrganization`) with a `telephone` or `email`.
+7. In `auto` and `full` modes, scan the whole page before cleaning (including overlays) for `tel:` and `mailto:` links and phone or email text. Any contact not already in the Markdown is appended under `## Contacts outside the main content`, labelled with its enclosing block, or with the nearest heading when that block is short. This keeps footer, sidebar, and modal contact details that cleaning or the article cut removes.
+8. Collect, normalize, deduplicate, and sort up to 100 same-site links.
+9. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
 
 An HTTP result that may be incomplete is held while the browser renders the page: a thin page (fewer than 500 readable characters and three or more `script[src]` tags, attempt outcome `thin`) or a client-rendered app (React, Next.js, Nuxt, Astro, or Angular markers, or GitHub's `react-app` components). A rendered thin page is returned when its Markdown is longer. A rendered client-app page is returned only when its Markdown is at least 200 characters and 10% longer; otherwise the held HTTP content is, and so it is when the browser fails. The [routing rules](browser-routing.md#extraction-waterfall) list the markers and the measurements behind the threshold.
 
@@ -325,6 +326,7 @@ The loader shares the same HTTP client, browser service client, CapSolver client
 
 ## Current limitations
 
+- Scanned PDFs are reported as `scanned_pdf`; there is no OCR.
 - Without `PAGELODE_DATABASE_URL`, route memory and clearances live only in the process and are lost on exit.
 - Browser processes are reused through the browser service's warm identity pool. Interactive browser sessions exist only as raw CDP sessions on the browser service.
 - Challenge interaction is intentionally small and cannot solve every protection system.

@@ -32,11 +32,19 @@ The `/extract` response contains:
 
 `scroll` is the number of screens (0 to 50, default 0) the browser scrolls before extraction so lazily loaded sections appear. It only affects pages rendered in the browser. A value outside the range returns `400`.
 
+`engine` is `auto` (default: HTTP first, browser when needed), `http` (never render; a page that needs the browser returns `outcome: "needs_browser"`), or `browser` (always render, skipping HTTP). An unknown value returns `400`.
+
+`waitFor` is a CSS selector (at most 500 characters) the browser waits up to 10 s for before reading a rendered page, for example `"a[href^='tel:'],a[href^='mailto:']"` on directories that load contacts late. It only affects pages rendered in the browser.
+
+When the browser-like HTTP request gets HTTP 403, 429, or 503, PageLode retries once with a plain HTTP/1.1 client (`provider: "plain"`) before rendering, because some sites block clients that imitate Chrome but serve plain ones.
+
+PDF responses return their text with `contentType: "pdf"`. Text comes from `pdftotext` (poppler-utils), which must be on `PATH`; the Docker image installs it. A PDF with no text layer returns `outcome: "scanned_pdf"`.
+
 The API serves the same operations as the CLI:
 
 | Endpoint | CLI equivalent | Body |
 |---|---|---|
-| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll"}` |
+| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll", "engine", "waitFor"}` |
 | `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore"}` |
 | `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |
 | `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render"}` |

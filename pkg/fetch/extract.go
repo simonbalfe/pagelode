@@ -2,26 +2,39 @@ package fetch
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"codeberg.org/readeck/go-readability/v2"
 	"github.com/JohannesKaufmann/html-to-markdown"
 	"github.com/JohannesKaufmann/html-to-markdown/plugin"
 	"github.com/PuerkitoBio/goquery"
+	"golang.org/x/net/html"
 )
 
 const (
 	minimumArticleCharacters = 250
 	minimumArticleRetention  = 0.8
 	decorativeCharacters     = 200
-	boilerplateFormChars     = 500
 	maximumLinks             = 100
 	maximumStructuredChars   = 2_500
+	formWrapperShare         = 0.5
+	maximumContactLabel      = 240
+	minimumContactLabel      = 40
+	contactsHeading          = "## Contacts outside the main content"
+)
+
+var (
+	phonePattern   = regexp.MustCompile(`\(?\b[2-9]\d{2}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}\b`)
+	emailPattern   = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+	finalsiteEmail = regexp.MustCompile(`insertEmail\(\s*"([A-Za-z0-9_\-]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"`)
 )
 
 type Mode string
@@ -60,7 +73,8 @@ func ExtractHTML(rawHTML string, baseURL string, mode Mode) (Content, error) {
 	if err != nil {
 		return Content{}, fmt.Errorf("extract: parse HTML: %w", err)
 	}
-
+	decodeProtectedEmails(document)
+	source := document.Find("body").First().Clone()
 	removeOverlays(document)
 	title := normalized(document.Find("title").First().Text())
 	body, err := bodyMarkdown(document, parsedURL, mode)
@@ -73,6 +87,11 @@ func ExtractHTML(rawHTML string, baseURL string, mode Mode) (Content, error) {
 		content = structured
 		if body != "" {
 			content += "\n\n" + body
+		}
+	}
+	if mode != ModeArticle {
+		if contacts := missingContacts(source, content); contacts != "" {
+			content += "\n\n" + contacts
 		}
 	}
 
@@ -169,8 +188,9 @@ func cleanedBody(document *goquery.Document) *goquery.Selection {
 			region.Remove()
 		}
 	})
+	bodyCharacters := visibleCharacters(selection)
 	selection.Find("form").Each(func(_ int, form *goquery.Selection) {
-		if visibleCharacters(form) < boilerplateFormChars {
+		if float64(visibleCharacters(form)) < formWrapperShare*float64(bodyCharacters) {
 			form.Remove()
 		}
 	})
@@ -181,6 +201,212 @@ func cleanedBody(document *goquery.Document) *goquery.Selection {
 	})
 	selection.Find(".cookie,.cookies,.advert,.advertisement,.social-share,.share-buttons").Remove()
 	return selection
+}
+
+func decodeProtectedEmails(document *goquery.Document) {
+	for _, match := range finalsiteEmail.FindAllStringSubmatch(document.Find("script:not([src])").Text(), -1) {
+		address := reversed(match[3]) + "@" + reversed(match[2])
+		target := document.Find("#" + match[1])
+		if target.Length() == 0 || !emailPattern.MatchString(address) {
+			continue
+		}
+		target.SetHtml(`<a></a>`)
+		target.Find("a").SetAttr("href", "mailto:"+address).SetText(address)
+	}
+	document.Find("[data-cfemail]").Each(func(_ int, element *goquery.Selection) {
+		encoded, _ := element.Attr("data-cfemail")
+		if address, ok := cloudflareEmail(encoded); ok {
+			element.SetText(address)
+			element.RemoveAttr("data-cfemail")
+		}
+	})
+	document.Find(`a[href*="/cdn-cgi/l/email-protection"]`).Each(func(_ int, link *goquery.Selection) {
+		href, _ := link.Attr("href")
+		_, encoded, found := strings.Cut(href, "#")
+		address, ok := cloudflareEmail(encoded)
+		if !found || !ok {
+			return
+		}
+		link.SetAttr("href", "mailto:"+address)
+		if !strings.Contains(link.Text(), address) {
+			link.SetText(address)
+		}
+	})
+}
+
+func reversed(value string) string {
+	runes := []rune(value)
+	for left, right := 0, len(runes)-1; left < right; left, right = left+1, right-1 {
+		runes[left], runes[right] = runes[right], runes[left]
+	}
+	return string(runes)
+}
+
+func cloudflareEmail(encoded string) (string, bool) {
+	raw, err := hex.DecodeString(encoded)
+	if err != nil || len(raw) < 2 {
+		return "", false
+	}
+	decoded := make([]byte, len(raw)-1)
+	for index, value := range raw[1:] {
+		decoded[index] = value ^ raw[0]
+	}
+	address := html.UnescapeString(string(decoded))
+	return address, utf8.ValidString(address) && emailPattern.MatchString(address) && !strings.ContainsAny(address, " <>\"")
+}
+
+func missingContacts(source *goquery.Selection, content string) string {
+	root := source.Clone()
+	root.Find("script,style,noscript,svg,template,[hidden]").Remove()
+	present := contactKeys(content)
+	labels := make(map[string]int)
+	lines := make([]string, 0)
+	add := func(key string, label string, value string) {
+		if _, ok := present[key]; ok || key == "" || label == "" {
+			return
+		}
+		present[key] = struct{}{}
+		index, ok := labels[label]
+		if !ok {
+			index = len(lines)
+			labels[label] = index
+			lines = append(lines, label)
+		}
+		if value != "" && !strings.Contains(lines[index], value) {
+			lines[index] += " " + value
+		}
+	}
+	root.Find(`a[href^="tel:"],a[href^="mailto:"],a[href^="TEL:"],a[href^="MAILTO:"]`).Each(func(_ int, link *goquery.Selection) {
+		href, _ := link.Attr("href")
+		scheme, value, _ := strings.Cut(href, ":")
+		value, _, _ = strings.Cut(value, "?")
+		if unescaped, err := url.PathUnescape(value); err == nil {
+			value = unescaped
+		}
+		value = strings.TrimSpace(value)
+		key := strings.ToLower(value)
+		if strings.EqualFold(scheme, "tel") {
+			key = phoneKey(value)
+		}
+		add(key, contactLabel(link), value)
+	})
+	root.Find("*").Each(func(_ int, element *goquery.Selection) {
+		var own strings.Builder
+		element.Contents().Each(func(_ int, child *goquery.Selection) {
+			if goquery.NodeName(child) == "#text" {
+				own.WriteString(child.Text())
+				own.WriteByte(' ')
+			}
+		})
+		text := own.String()
+		for _, match := range phonePattern.FindAllString(text, -1) {
+			add(phoneKey(match), contactLabel(element), "")
+		}
+		for _, match := range emailPattern.FindAllString(text, -1) {
+			add(strings.ToLower(match), contactLabel(element), "")
+		}
+	})
+	if len(lines) == 0 {
+		return ""
+	}
+	return contactsHeading + "\n\n- " + strings.Join(lines, "\n- ")
+}
+
+func spacedText(selection *goquery.Selection) string {
+	var text strings.Builder
+	var walk func(*html.Node)
+	walk = func(node *html.Node) {
+		switch node.Type {
+		case html.TextNode:
+			text.WriteString(node.Data)
+		case html.ElementNode:
+			text.WriteByte(' ')
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+		if node.Type == html.ElementNode {
+			text.WriteByte(' ')
+		}
+	}
+	for _, node := range selection.Nodes {
+		walk(node)
+	}
+	return normalized(text.String())
+}
+
+func contactKeys(text string) map[string]struct{} {
+	keys := make(map[string]struct{})
+	for _, match := range phonePattern.FindAllString(text, -1) {
+		keys[phoneKey(match)] = struct{}{}
+	}
+	for _, match := range emailPattern.FindAllString(text, -1) {
+		keys[strings.ToLower(match)] = struct{}{}
+	}
+	return keys
+}
+
+func phoneKey(value string) string {
+	digits := make([]byte, 0, 16)
+	for index := range len(value) {
+		if value[index] >= '0' && value[index] <= '9' {
+			digits = append(digits, value[index])
+		}
+	}
+	if len(digits) == 11 && digits[0] == '1' {
+		digits = digits[1:]
+	}
+	if len(digits) < 10 {
+		return ""
+	}
+	return string(digits[:10])
+}
+
+func contactLabel(element *goquery.Selection) string {
+	const blocks = "address,p,li,tr,dd,dt,td,th,h1,h2,h3,h4,h5,h6,div,section"
+	label := ""
+	for block := element.Closest(blocks); block.Length() > 0; block = block.Parent().Closest(blocks) {
+		text := spacedText(block)
+		if utf8.RuneCountInString(text) > maximumContactLabel {
+			break
+		}
+		label = text
+		if utf8.RuneCountInString(text) >= minimumContactLabel {
+			break
+		}
+	}
+	if label == "" {
+		own := []rune(spacedText(element))
+		if len(own) > maximumContactLabel {
+			own = own[:maximumContactLabel]
+		}
+		label = string(own)
+	}
+	if utf8.RuneCountInString(label) < minimumContactLabel {
+		if heading := nearestHeading(element); heading != "" && !strings.Contains(label, heading) {
+			return heading + ": " + label
+		}
+	}
+	return label
+}
+
+func nearestHeading(element *goquery.Selection) string {
+	const headings = "h1,h2,h3,h4,h5,h6,strong,b"
+	for node, level := element, 0; node.Length() > 0 && level < 8; node, level = node.Parent(), level+1 {
+		heading := ""
+		node.PrevAll().EachWithBreak(func(_ int, sibling *goquery.Selection) bool {
+			if sibling.Is(headings) {
+				heading = spacedText(sibling)
+			} else if inner := sibling.Find(headings).Last(); inner.Length() > 0 {
+				heading = spacedText(inner)
+			}
+			return heading == ""
+		})
+		if heading != "" && utf8.RuneCountInString(heading) <= maximumContactLabel {
+			return heading
+		}
+	}
+	return ""
 }
 
 func visibleCharacters(selection *goquery.Selection) int {
@@ -282,10 +508,15 @@ func collectStructured(value any, lines map[string]struct{}) {
 			collectStructured(item, lines)
 		}
 	case map[string]any:
-		if graph, ok := typed["@graph"]; ok {
-			collectStructured(graph, lines)
+		for _, key := range []string{"@graph", "contactPoint", "employee", "member", "department", "subOrganization"} {
+			if nested, ok := typed[key]; ok {
+				collectStructured(nested, lines)
+			}
 		}
 		renderStructuredNode(typed, lines)
+		if facts := compactFacts(typed, []string{"name", "jobTitle", "contactType", "telephone", "email", "faxNumber"}); scalar(typed["telephone"]) != "" || scalar(typed["email"]) != "" {
+			lines["Contact: "+strings.Join(facts, "; ")] = struct{}{}
+		}
 	}
 }
 

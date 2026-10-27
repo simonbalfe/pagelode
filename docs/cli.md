@@ -53,6 +53,8 @@ Loads one page through the waterfall and prints clean Markdown. `pagelode <URL>`
 | `--max-chars` | 12000 | Maximum Markdown characters returned; longer content is cut and ends with `[truncated]`. `0` returns the whole page. Negative values are rejected. `extract batch` always uses the default |
 | `--mode` | `auto` | `auto` returns the whole cleaned page (navigation, asides, and page-level headers and footers removed), falling back to the main article only when cleaning removed it; `article` always returns only the main article; `full` always returns the whole cleaned page. Unknown values are rejected |
 | `--scroll` | `0` | Scroll the page up to this many screens (0 to 50) in the browser so lazily loaded sections appear. `0` leaves the page unscrolled. It only affects pages rendered in the browser |
+| `--engine` | `auto` | `auto` tries HTTP first and renders only when needed; `http` never renders and reports `needs_browser`; `browser` always renders and skips HTTP. Unknown values are rejected |
+| `--wait-for` | none | CSS selector the browser waits up to 10 s for before reading a rendered page. It only affects pages rendered in the browser |
 
 ### `pagelode extract batch`
 

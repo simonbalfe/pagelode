@@ -8,6 +8,7 @@ const (
 	ProviderPatchright Provider = "patchright"
 	ProviderCapSolver  Provider = "capsolver"
 	ProviderReplay     Provider = "replay"
+	ProviderPlain      Provider = "plain"
 )
 
 type ContentType string
@@ -48,6 +49,7 @@ type Document struct {
 	Title        string
 	HTML         string
 	Text         string
+	Body         []byte
 	Type         ContentType
 	Headers      map[string]string
 	Challenge    *Challenge

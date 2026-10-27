@@ -64,6 +64,7 @@ Starts the API on `8083`, the browser service on `127.0.0.1:8090`, and Postgres 
 - [Browser service](docs/browser-service.md)
 - [Browser stage performance](docs/browser-performance.md): measurements, capacity estimate, Lightpanda evaluation
 - [Comparison with Jina Reader, Firecrawl, and Context.dev](docs/comparison.md): reliability, throughput, and content gaps on 100 URLs
+- [Contact pages bench](docs/contact-pages-bench.md): Kai's contact-extraction bench against Jina, failure causes, and a local reproduction
 - [Browser routing](docs/browser-routing.md)
 - [Browser stack decision](docs/browser-stack-decision.md)
 - [Cloudflare fallback status](docs/cloudflare-status.md)
@@ -74,7 +75,7 @@ Starts the API on `8083`, the browser service on `127.0.0.1:8090`, and Postgres 
 
 ## Scope
 
-PageLode supports HTML and text pages. It does not guarantee access to protected websites; the CapSolver fallback needs an API key and a sticky authenticated proxy. Use it responsibly and follow applicable terms, robots policies, and laws.
+PageLode supports HTML, text, and PDF pages (PDF text needs `pdftotext` from poppler-utils). It does not guarantee access to protected websites; the CapSolver fallback needs an API key and a sticky authenticated proxy. Use it responsibly and follow applicable terms, robots policies, and laws.
 
 ## Development
 

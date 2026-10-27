@@ -23,6 +23,7 @@ const (
 	defaultTimeout   = 45 * time.Second
 	minimumTimeout   = time.Second
 	rotationTimeout  = 10 * time.Second
+	waitForTimeout   = 10 * time.Second
 	unhealthyFor     = 15 * time.Second
 
 	maxPendingRetirements = 64
@@ -210,6 +211,9 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 	}
 	if steps := fetch.ScrollFrom(ctx); steps > 0 {
 		request.Scroll = &scrollRequest{MaxSteps: steps}
+	}
+	if selector := fetch.WaitForFrom(ctx); selector != "" {
+		request.WaitFor = &waitForRequest{Selector: selector, TimeoutMS: waitForTimeout.Milliseconds()}
 	}
 	host := hostname(targetURL)
 	preferred := 0
@@ -461,9 +465,15 @@ type renderRequest struct {
 	Capture         *captureRequest `json:"capture,omitempty"`
 	Explore         *exploreRequest `json:"explore,omitempty"`
 	Scroll          *scrollRequest  `json:"scroll,omitempty"`
+	WaitFor         *waitForRequest `json:"wait_for,omitempty"`
 	Answer          *Answer         `json:"answer,omitempty"`
 	Profile         string          `json:"profile,omitempty"`
 	Identity        string          `json:"identity,omitempty"`
+}
+
+type waitForRequest struct {
+	Selector  string `json:"selector"`
+	TimeoutMS int64  `json:"timeout_ms"`
 }
 
 type captureRequest struct {

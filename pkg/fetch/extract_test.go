@@ -212,3 +212,91 @@ func TestParseModeRejectsUnknownModes(t *testing.T) {
 		t.Error("ParseMode accepted an unknown mode")
 	}
 }
+
+func TestContactsOutsideTheMainContentSurviveCleaning(t *testing.T) {
+	t.Parallel()
+
+	raw := `<html><body><header><a href="tel:+1-555-201-0000">Call us</a></header><article><h1>Career and technical education</h1><p>` + repeated("Programs prepare students for skilled work after graduation.", 20) + `</p><p>Main office 555-201-1111</p></article>` +
+		`<aside><h3>Program office</h3><div class="f-contact">555-201-2222</div></aside>` +
+		`<footer><section><h2>District Office</h2><p><span>Phone: <a href="tel:555-201-3333">555-201-3333</a></span></p><a href="mailto:Office@District.org">Email</a></section></footer></body></html>`
+	for _, mode := range []Mode{ModeAuto, ModeFull} {
+		result, err := ExtractHTML(raw, "https://district.org/cte", mode)
+		if err != nil {
+			t.Fatalf("ExtractHTML(%s) error = %v", mode, err)
+		}
+		for _, want := range []string{"Program office: 555-201-2222", "District Office Phone: 555-201-3333 Email Office@District.org", "Call us +1-555-201-0000"} {
+			if !strings.Contains(result.Content, want) {
+				t.Errorf("ExtractHTML(%s) lost contact %q:\n%s", mode, want, result.Content)
+			}
+		}
+		if count := strings.Count(result.Content, "555-201-1111"); count != 1 {
+			t.Errorf("ExtractHTML(%s) repeated a contact already in the content %d times", mode, count)
+		}
+	}
+
+	article, err := ExtractHTML(raw, "https://district.org/cte", ModeArticle)
+	if err != nil {
+		t.Fatalf("ExtractHTML(article) error = %v", err)
+	}
+	if strings.Contains(article.Content, contactsHeading) {
+		t.Errorf("article mode appended contacts:\n%s", article.Content)
+	}
+}
+
+func TestFullModeKeepsAPageWrappedInOneForm(t *testing.T) {
+	t.Parallel()
+
+	raw := `<html><body><form id="aspnetForm" action="/Contact.aspx" method="post"><input type="hidden" name="__VIEWSTATE"><h1>Public Works</h1><p>` + repeated("Crews maintain streets, water, and parks.", 10) + `</p></form><form action="/search"><input name="q"><button>Search</button></form></body></html>`
+	result, err := ExtractHTML(raw, "https://city.gov/Contact.aspx", ModeFull)
+	if err != nil {
+		t.Fatalf("ExtractHTML() error = %v", err)
+	}
+	if !strings.Contains(result.Content, "Crews maintain streets") {
+		t.Errorf("full mode dropped the form-wrapped page:\n%s", result.Content)
+	}
+	if strings.Contains(result.Content, "Search") {
+		t.Errorf("full mode kept a small search form:\n%s", result.Content)
+	}
+}
+
+func TestCloudflareProtectedEmailsAreDecoded(t *testing.T) {
+	t.Parallel()
+
+	encoded := cloudflareEncode(0x42, "jane.doe@district.org")
+	raw := `<html><body><main><h1>Staff</h1><p>Jane Doe <a href="/cdn-cgi/l/email-protection#` + encoded + `"><span class="__cf_email__" data-cfemail="` + encoded + `">[email&#160;protected]</span></a></p><p>` + repeated("Staff list for the district office.", 10) + `</p></main></body></html>`
+	result, err := ExtractHTML(raw, "https://district.org/staff", ModeFull)
+	if err != nil {
+		t.Fatalf("ExtractHTML() error = %v", err)
+	}
+	if !strings.Contains(result.Content, "[jane.doe@district.org](mailto:jane.doe@district.org)") || strings.Contains(result.Content, "email-protection") {
+		t.Errorf("protected email was not decoded:\n%s", result.Content)
+	}
+	if _, ok := cloudflareEmail("zz"); ok {
+		t.Error("cloudflareEmail accepted invalid hex")
+	}
+}
+
+func cloudflareEncode(key byte, address string) string {
+	encoded := fmt.Sprintf("%02x", key)
+	for index := range len(address) {
+		encoded += fmt.Sprintf("%02x", address[index]^key)
+	}
+	return encoded
+}
+
+func TestScriptAndEntityEncodedEmailsAreDecoded(t *testing.T) {
+	t.Parallel()
+
+	entityEncoded := cloudflareEncode(0x17, "&#106;&#111;&#64;&#115;&#100;&#46;&#111;&#114;&#103;")
+	raw := `<html><body><main><h1>Staff</h1><p>Valerie Ellers <span id="fsEmail-1"></span></p><script>setTimeout(function(){ insertEmail("fsEmail-1", "gro.dsml", "vsrelle", true); }, 20);</script>` +
+		`<p>Jo <a href="/cdn-cgi/l/email-protection#` + entityEncoded + `">Email</a></p><p>` + repeated("Directory of district staff.", 10) + `</p></main></body></html>`
+	result, err := ExtractHTML(raw, "https://lmsd.org/staff", ModeFull)
+	if err != nil {
+		t.Fatalf("ExtractHTML() error = %v", err)
+	}
+	for _, want := range []string{"mailto:ellersv@lmsd.org", "mailto:jo@sd.org"} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("content lacks %q:\n%s", want, result.Content)
+		}
+	}
+}

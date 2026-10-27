@@ -12,6 +12,7 @@ import type { RenderRequest, RenderResult } from "./schema.ts";
 
 const blockedResourceTypes: Record<string, true> = { image: true, media: true, font: true };
 const scrollDeadlineReserveMs = 2_000;
+const maxInlinedFrames = 10;
 
 export type RenderEnvironment = {
   readonly signal: AbortSignal;
@@ -67,7 +68,7 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
       status_code: documentStatus || response?.status() || 0,
       final_url: page.url(),
       title: await page.title(),
-      html: await page.content(),
+      html: await contentWithFrames(page),
       user_agent: await page.evaluate(() => navigator.userAgent),
       headers: documentHeaders,
       cookies: await portableCookies(context, [input.url, page.url()]),
@@ -83,6 +84,27 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
     signal.removeEventListener("abort", closePage);
     await page.close();
   }
+}
+
+async function contentWithFrames(page: Page): Promise<string> {
+  const html = await page.content();
+  const site = registrableDomain(page.url());
+  const sections: string[] = [];
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame() || sections.length >= maxInlinedFrames || registrableDomain(frame.url()) !== site) continue;
+    const body = await frame.evaluate(() => document.body?.innerHTML ?? "").catch(() => "");
+    if (body.trim() === "") continue;
+    sections.push(`<section data-pagelode-frame="${frame.url().replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${body}</section>`);
+  }
+  if (sections.length === 0) return html;
+  const end = html.lastIndexOf("</body>");
+  return end < 0 ? html + sections.join("") : html.slice(0, end) + sections.join("") + html.slice(end);
+}
+
+function registrableDomain(url: string): string | undefined {
+  if (!URL.canParse(url)) return undefined;
+  const labels = new URL(url).hostname.split(".");
+  return labels.slice(-2).join(".");
 }
 
 async function waitForSelector(page: Page, waitFor: NonNullable<RenderRequest["wait_for"]>): Promise<boolean> {

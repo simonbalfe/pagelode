@@ -149,7 +149,7 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 		emailFinder:    emails.New(emailLoader, extractLimiter, configuration.MaxConcurrency),
 		discoverer:     discovery.New(renderer).WithProxy(configuration.ProxyURL != ""),
 		google:         google.New(googleCookies, browser.NewOneOff(browserClient, captchaTasks, httpClient), httpClient, extractLimiter),
-		extractor:      fetch.NewService(httpClient, lightpanda, renderer, capSolverFetcher, routes, clearances),
+		extractor:      fetch.NewService(httpClient, fetch.NewPlainClient(identities.ProxyFor), lightpanda, renderer, capSolverFetcher, routes, clearances),
 		extractLimiter: extractLimiter,
 		routes:         routes,
 		store:          persistence,
@@ -187,6 +187,8 @@ type extractFlags struct {
 	maxChars *int
 	mode     *string
 	scroll   *int
+	engine   *string
+	waitFor  *string
 }
 
 func defineExtractFlags(flags *flag.FlagSet) extractFlags {
@@ -195,6 +197,8 @@ func defineExtractFlags(flags *flag.FlagSet) extractFlags {
 		maxChars: flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
 		mode:     flags.String("mode", string(fetch.ModeAuto), "content to keep: auto (whole cleaned page, article if cleaning lost it), article (main article only), or full (whole cleaned page)"),
 		scroll:   flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
+		engine:   flags.String("engine", string(fetch.EngineAuto), "loader to use: auto (HTTP first, browser when needed), http (never render), or browser (always render)"),
+		waitFor:  flags.String("wait-for", "", "CSS selector the browser waits for (up to 10 s) before reading a rendered page"),
 	}
 	flags.BoolVar(defined.json, "j", false, "print the complete JSON result")
 	return defined
@@ -216,7 +220,7 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll})
+	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll, Engine: fetch.Engine(*defined.engine), WaitFor: *defined.waitFor})
 	if err != nil {
 		return err
 	}
