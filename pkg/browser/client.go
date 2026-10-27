@@ -205,6 +205,9 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 		request.Capture = &captureRequest{WaitMS: capture.WaitMS, MaxRequests: fetch.MaxCaptureRequests, MaxBodyBytes: fetch.MaxCaptureBodyBytes, MaxTotalBytes: fetch.MaxCaptureTotalBytes}
 		request.Profile = capture.Profile
 	}
+	if answer, ok := answerFrom(ctx); ok {
+		request.Answer = &answer
+	}
 	if steps := fetch.ScrollFrom(ctx); steps > 0 {
 		request.Scroll = &scrollRequest{MaxSteps: steps}
 	}
@@ -458,6 +461,7 @@ type renderRequest struct {
 	Capture         *captureRequest `json:"capture,omitempty"`
 	Explore         *exploreRequest `json:"explore,omitempty"`
 	Scroll          *scrollRequest  `json:"scroll,omitempty"`
+	Answer          *Answer         `json:"answer,omitempty"`
 	Profile         string          `json:"profile,omitempty"`
 	Identity        string          `json:"identity,omitempty"`
 }

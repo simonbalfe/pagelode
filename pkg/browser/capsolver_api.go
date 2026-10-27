@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/simonbalfe/pagelode/pkg/fetch"
 )
 
 const maxCapSolverResponseBytes = 1 << 20
@@ -34,6 +36,14 @@ type DataDomeTask struct {
 	CaptchaURL string
 	UserAgent  string
 	ProxyURL   string
+}
+
+type WidgetTask struct {
+	Vendor     fetch.ChallengeVendor
+	Version    string
+	Enterprise bool
+	WebsiteURL string
+	WebsiteKey string
 }
 
 type task struct {
@@ -71,6 +81,7 @@ type solution struct {
 	Cookies            map[string]string `json:"cookies"`
 	Cookie             string            `json:"cookie"`
 	GRecaptchaResponse string            `json:"gRecaptchaResponse"`
+	Token              string            `json:"token"`
 }
 
 func NewCapSolverAPI(apiKey string, apiURL string) *CapSolverAPI {
@@ -103,6 +114,42 @@ func (a *CapSolverAPI) Recaptcha(ctx context.Context, request RecaptchaTask) (st
 		return "", errors.New("capsolver: solution omitted reCAPTCHA token")
 	}
 	return solved.GRecaptchaResponse, nil
+}
+
+func (a *CapSolverAPI) Widget(ctx context.Context, request WidgetTask) (string, error) {
+	taskType, err := widgetTaskType(request)
+	if err != nil {
+		return "", err
+	}
+	solved, err := a.solve(ctx, task{Type: taskType, WebsiteURL: request.WebsiteURL, WebsiteKey: request.WebsiteKey})
+	if err != nil {
+		return "", err
+	}
+	if solved.Token != "" {
+		return solved.Token, nil
+	}
+	if solved.GRecaptchaResponse != "" {
+		return solved.GRecaptchaResponse, nil
+	}
+	return "", fmt.Errorf("capsolver: solution omitted %s token", request.Vendor)
+}
+
+func widgetTaskType(request WidgetTask) (string, error) {
+	switch request.Vendor {
+	case fetch.ChallengeTurnstile:
+		return "AntiTurnstileTaskProxyLess", nil
+	case fetch.ChallengeRecaptcha:
+		version := "V2"
+		if request.Version == "v3" {
+			version = "V3"
+		}
+		if request.Enterprise {
+			return "ReCaptcha" + version + "EnterpriseTaskProxyLess", nil
+		}
+		return "ReCaptcha" + version + "TaskProxyLess", nil
+	default:
+		return "", fmt.Errorf("capsolver: unsupported widget %q", request.Vendor)
+	}
 }
 
 func (a *CapSolverAPI) DataDome(ctx context.Context, request DataDomeTask) (string, error) {

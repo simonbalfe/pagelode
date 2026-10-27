@@ -27,6 +27,11 @@ const scrollSchema = z.object({
   step_wait_ms: z.number().int().min(100).max(5_000).default(500),
 });
 
+const answerSchema = z.object({
+  vendor: z.enum(["recaptcha", "turnstile"]),
+  token: z.string().min(1).max(20_000),
+});
+
 export const renderRequestSchema = z.object({
   engine: z.enum(["chrome", "lightpanda"]).default("chrome"),
   url: httpUrlSchema,
@@ -38,6 +43,7 @@ export const renderRequestSchema = z.object({
   proxy_url: optionalField(proxyUrlSchema),
   settle_challenge: z.boolean().default(true),
   solve_captcha: z.boolean().default(true),
+  answer: answerSchema.optional(),
   capture: captureSchema.optional(),
   explore: exploreSchema.optional(),
   scroll: scrollSchema.optional(),
@@ -81,9 +87,13 @@ export type Traffic = {
   duration_ms: number;
 };
 
+export type Answer = z.infer<typeof answerSchema>;
+
 export type Challenge =
   | { vendor: "datadome"; url?: string }
-  | { vendor: "recaptcha"; sitekey?: string; data_s?: string }
+  | { vendor: "recaptcha"; sitekey: string; version: "v2" | "v3"; enterprise: boolean; data_s?: string }
+  | { vendor: "hcaptcha"; sitekey: string }
+  | { vendor: "turnstile"; sitekey: string }
   | { vendor: "cloudflare" };
 
 export type RenderResult = {

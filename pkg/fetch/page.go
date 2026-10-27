@@ -62,11 +62,15 @@ const (
 	ChallengeCloudflare ChallengeVendor = "cloudflare"
 	ChallengeDataDome   ChallengeVendor = "datadome"
 	ChallengeRecaptcha  ChallengeVendor = "recaptcha"
+	ChallengeHCaptcha   ChallengeVendor = "hcaptcha"
+	ChallengeTurnstile  ChallengeVendor = "turnstile"
 )
 
 type Challenge struct {
-	Vendor  ChallengeVendor `json:"vendor"`
-	URL     string          `json:"url,omitempty"`
-	SiteKey string          `json:"sitekey,omitempty"`
-	DataS   string          `json:"data_s,omitempty"`
+	Vendor     ChallengeVendor `json:"vendor"`
+	URL        string          `json:"url,omitempty"`
+	SiteKey    string          `json:"sitekey,omitempty"`
+	DataS      string          `json:"data_s,omitempty"`
+	Version    string          `json:"version,omitempty"`
+	Enterprise bool            `json:"enterprise,omitempty"`
 }

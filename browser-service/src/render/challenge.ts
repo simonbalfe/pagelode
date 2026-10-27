@@ -3,6 +3,7 @@ import signatures from "../../../pkg/fetch/signatures.json" with { type: "json" 
 import type { Log } from "../shared/log.ts";
 import { findDataDome } from "./datadome.ts";
 import type { Challenge } from "./schema.ts";
+import { findWidget } from "./widget.ts";
 
 const signals = signatures.challenge;
 const challengeSelectors = signals.selectors.join(", ");
@@ -23,11 +24,8 @@ export async function settleChallenge(page: Page, documentHeaders: () => Record<
 export async function remainingChallenge(page: Page, documentHeaders: Record<string, string>): Promise<Challenge | undefined> {
   const dataDome = await findDataDome(page);
   if (dataDome !== undefined) return { vendor: "datadome", ...dataDome };
-  const widget = page.locator(signatures.captchas.recaptcha_widget).first();
-  if (await widget.count() > 0) {
-    const [sitekey, dataS] = await Promise.all(["data-sitekey", "data-s"].map((name) => widget.getAttribute(name, { timeout: 1_000 }).catch(() => null)));
-    return { vendor: "recaptcha", ...(typeof sitekey === "string" ? { sitekey } : {}), ...(typeof dataS === "string" ? { data_s: dataS } : {}) };
-  }
+  const widget = await findWidget(page);
+  if (widget !== undefined) return widget;
   if (await challenged(page, documentHeaders)) return { vendor: "cloudflare" };
   return undefined;
 }

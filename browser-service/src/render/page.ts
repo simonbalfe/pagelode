@@ -7,6 +7,7 @@ import { settleDataDome } from "./datadome.ts";
 import { explorePage } from "./explore.ts";
 import { portableCookies, replayHeaders } from "./replay.ts";
 import { scrollToLoad } from "./scroll.ts";
+import { captchaGate, injectAnswer } from "./widget.ts";
 import type { RenderRequest, RenderResult } from "./schema.ts";
 
 const blockedResourceTypes: Record<string, true> = { image: true, media: true, font: true };
@@ -52,9 +53,10 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
     log("navigation_complete", { status: response?.status() ?? 0, url: page.url(), challenge_hint: hinted });
     if (hinted && input.settle_challenge) await settleChallenge(page, () => documentHeaders, log);
     if (hinted && input.solve_captcha) await settleDataDome(page, log);
+    if (input.answer !== undefined) await injectAnswer(page, input.answer, log);
     const waitForMatched = input.wait_for === undefined ? undefined : await waitForSelector(page, input.wait_for);
     await activity.quiet(input.capture?.wait_ms ?? input.settle_ms);
-    const challenge = hinted ? await remainingChallenge(page, documentHeaders) : undefined;
+    const challenge = hinted || await captchaGate(page) ? await remainingChallenge(page, documentHeaders) : undefined;
     if (input.scroll !== undefined && challenge === undefined) {
       await scrollToLoad(page, input.scroll, () => Date.now() < deadline - scrollDeadlineReserveMs, log);
       await activity.quiet(input.scroll.step_wait_ms);
