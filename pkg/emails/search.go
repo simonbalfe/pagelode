@@ -18,6 +18,7 @@ type search struct {
 	candidatesDropped bool
 	sitemapLimited    bool
 	depthLimited      bool
+	contacts          *contactSet
 }
 
 func (s *search) add(item target) {
@@ -96,7 +97,11 @@ func (s *search) consume(result loaded) {
 	for _, found := range extractAddresses(document) {
 		s.record(found, finalURL)
 	}
-	for _, candidate := range pageLinks(document.HTML, finalURL, s.scope, result.target.depth+1) {
+	links := pageLinks(document.HTML, finalURL, s.scope, result.target.depth+1)
+	if s.contacts != nil {
+		s.contacts.scan(document.HTML, finalURL, contactPageKind(finalURL, result.target.depth), links)
+	}
+	for _, candidate := range links {
 		s.add(candidate)
 	}
 }
@@ -169,6 +174,9 @@ func (s *search) finish(started time.Time) Report {
 			}
 			return sources[i].URL < sources[j].URL
 		})
+	}
+	if s.contacts != nil {
+		s.report.Contacts = s.contacts.result()
 	}
 	return s.report
 }

@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS email_sites (
     scraped_at timestamptz NOT NULL
 );
 
+ALTER TABLE email_sites ADD COLUMN IF NOT EXISTS contacts jsonb;
+
 CREATE TABLE IF NOT EXISTS email_addresses (
     site_url text NOT NULL REFERENCES email_sites (url) ON DELETE CASCADE,
     address text NOT NULL,

@@ -49,8 +49,8 @@ WHERE id = @id;
 SELECT url FROM email_sites;
 
 -- name: UpsertEmailSite :exec
-INSERT INTO email_sites (url, outcome, error, pages_visited, pages_failed, emails_found, duration_ms, limited, scraped_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+INSERT INTO email_sites (url, outcome, error, pages_visited, pages_failed, emails_found, duration_ms, limited, contacts, scraped_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
 ON CONFLICT (url) DO UPDATE SET
     outcome = excluded.outcome,
     error = excluded.error,
@@ -59,6 +59,7 @@ ON CONFLICT (url) DO UPDATE SET
     emails_found = excluded.emails_found,
     duration_ms = excluded.duration_ms,
     limited = excluded.limited,
+    contacts = excluded.contacts,
     scraped_at = excluded.scraped_at;
 
 -- name: DeleteEmailAddresses :exec

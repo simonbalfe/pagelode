@@ -43,6 +43,9 @@ func (s *Service) Find(ctx context.Context, request Request) (Report, error) {
 		return Report{}, err
 	}
 	run := search{request: request, scope: scope, report: Report{URL: publicURL(request.URL), Outcome: "ok", Emails: []Address{}, Pages: []Page{}}, seen: map[string]bool{}, visited: map[string]bool{}, addresses: map[string]int{}}
+	if request.Addresses {
+		run.contacts = newContactSet()
+	}
 	run.add(target{url: request.URL, score: 200})
 	if request.Profile == "" && request.MaxPages > 1 {
 		sitemap := *run.scope

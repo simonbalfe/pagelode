@@ -15,6 +15,7 @@ type Request struct {
 	MaxDurationMS int    `json:"maxDurationMs,omitempty"`
 	Profile       string `json:"profile,omitempty"`
 	Render        string `json:"render,omitempty"`
+	Addresses     bool   `json:"addresses,omitempty"`
 }
 
 func (r Request) Validate() (Request, error) {
@@ -72,6 +73,7 @@ type Report struct {
 	Pages    []Page    `json:"pages"`
 	Summary  Summary   `json:"summary"`
 	Warnings []string  `json:"warnings,omitempty"`
+	*Contacts
 }
 
 type Address struct {

@@ -208,6 +208,12 @@ func (s *Store) saveEmails(ctx context.Context, site string, report emails.Repor
 		return fmt.Errorf("store: begin email save: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	var contacts []byte
+	if report.Contacts != nil {
+		if contacts, err = json.Marshal(report.Contacts); err != nil {
+			return fmt.Errorf("store: encode contacts: %w", err)
+		}
+	}
 	queries := s.queries.WithTx(tx)
 	if err := queries.UpsertEmailSite(ctx, UpsertEmailSiteParams{
 		Url:          site,
@@ -218,6 +224,7 @@ func (s *Store) saveEmails(ctx context.Context, site string, report emails.Repor
 		EmailsFound:  int32(len(report.Emails)),
 		DurationMs:   report.Summary.DurationMS,
 		Limited:      report.Summary.Limited,
+		Contacts:     contacts,
 	}); err != nil {
 		return fmt.Errorf("store: save site: %w", err)
 	}

@@ -83,6 +83,7 @@ type EmailSite struct {
 	DurationMs   int64
 	Limited      bool
 	ScrapedAt    time.Time
+	Contacts     []byte
 }
 
 type Generation struct {
