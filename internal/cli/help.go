@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const rootDescription = "PageLode extracts Markdown, maps sites, discovers page data endpoints, finds emails, and searches Google."
+const rootDescription = "PageLode extracts Markdown, checks domains, maps sites, discovers page data endpoints, finds emails, and searches Google."
 
 type commandSpec struct {
 	name     string
@@ -68,6 +68,25 @@ opens no browser.`,
 			flags: func(flags *flag.FlagSet) { defineDiscoverFlags(flags) },
 		},
 		{
+			name:    "check",
+			summary: "Check whether a domain is live, parked, blocked, or redirected, and what it runs",
+			long: `Loads a site's home page over browser-like HTTP, trying https, the www or bare host,
+then http, and renders it in the browser service only when the plain page looks like a
+JavaScript shell or a bot challenge. Prints a summary: status (live, dead, parked,
+placeholder, blocked, or redirected_unrelated), final URL and redirect type, Cloudflare,
+anti-bot vendor, JavaScript rendering, language, and DNS, each with its evidence. --tech
+adds detected technologies; --english looks for the English version of a non-English
+site. Exits zero whatever the status; read it from the output.`,
+			usage: []string{"pagelode check [flags] <URL>"},
+			examples: []string{
+				"pagelode check example.com",
+				"pagelode check --tech --json example.com",
+				"pagelode check --english --no-render example.de",
+			},
+			flags:   func(flags *flag.FlagSet) { defineCheckFlags(flags) },
+			aliases: map[string]string{"json": "j"},
+		},
+		{
 			name:    "emails",
 			summary: "Find published email addresses on a site",
 			long: `Crawls a site, prioritizing contact, team, and directory pages, and prints one unique
@@ -78,17 +97,22 @@ With --input it reads one URL or domain per line from a file, or from standard i
 with -, crawls the sites in parallel, and writes the results to the Postgres database
 at --database or PAGELODE_DATABASE_URL. Sites already in the database are skipped, so an
 interrupted run resumes when you run it again. --input lowers the per-site defaults to
-suit large lists.`,
+suit large lists.
+
+--addresses also returns postal addresses, phone numbers, location counts, and store
+locators found on the home, contact, about, and location pages, as JSON.`,
 			usage: []string{"pagelode emails [flags] <URL>", "pagelode emails --input <file|-> [flags]"},
 			examples: []string{
 				"pagelode emails example.com",
 				"pagelode emails --max-pages 10 --max-duration 15s example.com",
 				"pagelode emails --verbose example.com",
+				"pagelode emails --addresses example.com",
 				"pagelode emails --profile account https://app.example.com",
 				"pagelode emails --input sites.txt",
 				"cat sites.txt | pagelode emails --input - --workers 64 --database postgres://user:pass@host/db",
 			},
-			flags: func(flags *flag.FlagSet) { defineEmailsFlags(flags, Config{}) },
+			flags:   func(flags *flag.FlagSet) { defineEmailsFlags(flags, Config{}) },
+			aliases: map[string]string{"json": "j"},
 		},
 		{
 			name:    "extract",
@@ -102,6 +126,8 @@ uses the browser service only when the page needs it, and prints clean Markdown.
 				"pagelode extract https://example.com/article",
 				"pagelode --json example.com",
 				"pagelode --max-chars 0 example.com",
+				"pagelode extract --image-alt --keep-chrome example.com",
+				"pagelode extract --toggles -j https://example.com/pricing",
 			},
 			flags:   func(flags *flag.FlagSet) { defineExtractFlags(flags) },
 			aliases: map[string]string{"json": "j"},
@@ -133,7 +159,9 @@ instead of searching. Exits non-zero when Google returns no results.`,
 start page to list the URLs of one site. Every URL is listed, but only a sample of each
 URL shape is fetched for more links, near-duplicate pages are not expanded, and pages
 robots.txt disallows are never fetched. --json adds the source of each URL, path
-templates such as /blog/*, and endpoint paths found in scripts.`,
+templates such as /blog/*, and endpoint paths found in scripts. --types picks the best
+about, team, products, contact, pricing, careers, and other typed pages from the start
+page's navigation, falling back to sitemap URLs.`,
 			usage: []string{"pagelode map [flags] <URL>"},
 			examples: []string{
 				"pagelode map example.com",
@@ -141,8 +169,11 @@ templates such as /blog/*, and endpoint paths found in scripts.`,
 				"pagelode map --include '/blog/*' --exclude '/blog/tag/*' example.com",
 				"pagelode map --render auto --explore https://app.example.com",
 				"pagelode map --json example.com",
+				"pagelode map --types example.com",
+				"pagelode map --types -j example.com",
 			},
-			flags: func(flags *flag.FlagSet) { defineMapFlags(flags) },
+			flags:   func(flags *flag.FlagSet) { defineMapFlags(flags) },
+			aliases: map[string]string{"json": "j"},
 		},
 		{
 			name:    "profile",
@@ -159,7 +190,7 @@ Use it later with --profile <name> on map endpoints or emails.`,
 		{
 			name:    "serve",
 			summary: "Run the HTTP API",
-			long: `Starts the HTTP API on PORT (default 8083) with POST /extract, /map, /discover,
+			long: `Starts the HTTP API on PORT (default 8083) with POST /extract, /check, /map, /discover,
 /emails, and /google, and GET /healthz.`,
 			usage:    []string{"pagelode serve"},
 			examples: []string{"PORT=8083 pagelode serve"},

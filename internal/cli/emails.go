@@ -21,6 +21,7 @@ type emailsFlags struct {
 	profile   *string
 	verbose   *bool
 	render    *string
+	addresses *bool
 }
 
 func defineEmailsFlags(flags *flag.FlagSet, configuration Config) emailsFlags {
@@ -33,7 +34,10 @@ func defineEmailsFlags(flags *flag.FlagSet, configuration Config) emailsFlags {
 	options.duration = flags.Duration("max-duration", 30*time.Second, "crawl time budget per site (1s–2m; 20s with --input)")
 	options.profile = flags.String("profile", "", "`name` of a saved signed-in browser profile (see pagelode profile login)")
 	options.verbose = flags.Bool("verbose", false, "include sources, page outcomes, and crawl details as JSON")
+	flags.BoolVar(options.verbose, "json", false, "print the complete JSON report (same as --verbose)")
+	flags.BoolVar(options.verbose, "j", false, "print the complete JSON report (same as --verbose)")
 	options.render = flags.String("render", "auto", "browser rendering: auto, never, or always (never with --input)")
+	options.addresses = flags.Bool("addresses", false, "also extract postal addresses, phone numbers, and store locators from home, contact, about, and location pages (implies --verbose)")
 	return options
 }
 
@@ -67,11 +71,11 @@ func emailsCommand(configuration Config, args []string, stdout, stderr io.Writer
 	defer app.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	report, err := app.emailFinder.Find(ctx, emails.Request{URL: flags.Arg(0), MaxPages: *options.maxPages, MaxEmails: *options.maxEmails, MaxDurationMS: int(options.duration.Milliseconds()), Profile: *options.profile, Render: *options.render})
+	report, err := app.emailFinder.Find(ctx, emails.Request{URL: flags.Arg(0), MaxPages: *options.maxPages, MaxEmails: *options.maxEmails, MaxDurationMS: int(options.duration.Milliseconds()), Profile: *options.profile, Render: *options.render, Addresses: *options.addresses})
 	if err != nil {
 		return err
 	}
-	if *options.verbose {
+	if *options.verbose || *options.addresses {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(report); err != nil {

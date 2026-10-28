@@ -27,7 +27,7 @@ func emailsBulk(configuration Config, options emailsFlags, set map[string]bool, 
 	if len(args) != 0 {
 		return errors.New("--input reads the sites from a file; do not also pass a URL")
 	}
-	if set["profile"] || set["verbose"] {
+	if set["profile"] || set["verbose"] || set["json"] || set["j"] {
 		return errors.New("--profile and --verbose do not apply with --input")
 	}
 	if !set["max-pages"] {
@@ -51,7 +51,7 @@ func emailsBulk(configuration Config, options emailsFlags, set map[string]bool, 
 	if *options.duration < time.Second || *options.duration > 2*time.Minute {
 		return errors.New("max-duration must be between 1s and 2m")
 	}
-	template := emails.Request{MaxPages: *options.maxPages, MaxEmails: *options.maxEmails, MaxDurationMS: int(options.duration.Milliseconds()), Render: *options.render}
+	template := emails.Request{MaxPages: *options.maxPages, MaxEmails: *options.maxEmails, MaxDurationMS: int(options.duration.Milliseconds()), Render: *options.render, Addresses: *options.addresses}
 	probe := template
 	probe.URL = "example.com"
 	if _, err := probe.Validate(); err != nil {

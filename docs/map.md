@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Site mapping
-description: How pagelode map and POST /map discover a site's page URLs, sample and deduplicate crawls, and report templates and endpoints.
+description: How pagelode map and POST /map discover a site's page URLs, sample and deduplicate crawls, report templates and endpoints, and pick typed pages such as about, pricing, and contact.
 tags: [map, crawling, sitemap, cli, api]
 sources:
   - resource: ../pkg/sitemap/
@@ -24,6 +24,7 @@ pagelode map --depth 3 --limit 2000 example.com
 pagelode map --include '/blog/*' --exclude '/blog/tag/*' example.com
 pagelode map --render auto --explore https://app.example.com
 pagelode map --json example.com
+pagelode map --types example.com
 ```
 
 ## How it finds URLs
@@ -60,6 +61,30 @@ The crawl is built to find the right pages, not every page:
 
 Scrape one sample of each template rather than every URL. The command exits `1` only when no URL was found and nothing could be loaded.
 
+## Page types
+
+`--types` (`"types": true` on the API) picks the best page of each business page type from the start page's links, so a caller can fetch the about, pricing, or contact page without guessing paths. Without `--json` it prints one `type<TAB>url` line per page instead of the URL list; with `--json` the report gains a `pages` array:
+
+```json
+"pages": [
+  { "type": "about", "url": "https://www.example.com/about", "anchor": "About us", "region": "nav", "score": 11, "source": "link" },
+  { "type": "products_services", "url": "https://www.example.com/products", "anchor": "Products", "region": "header", "score": 11, "source": "link" },
+  { "type": "products_services", "url": "https://www.example.com/products/crm", "anchor": "CRM", "region": "header", "score": 7, "source": "link" },
+  { "type": "contact", "url": "https://www.example.com/contact-us", "score": 6, "source": "sitemap" }
+]
+```
+
+The types, in output order, are `about`, `team`, `products_services`, `contact`, `offices_locations`, `pricing`, `case_studies`, `partners`, `integrations`, `industries`, `trust_security_legal`, `careers`, `blog`, and `docs_help`. A type with no match is left out; `pages` is `[]` when nothing matched.
+
+- **Links.** Every `<a href>` and `<area href>` on the start page is read with its anchor text (falling back to `aria-label`, `title`, or image `alt`), its region (`header`, `nav`, `footer`, or `body`), and the menu list it sits in. Only links on the site's registered domain are classified, so `careers.example.com` counts.
+- **Matching.** A link matches a type when a keyword such as `pricing`, `about us`, or `case studies` covers whole tokens of its first two path segments, or appears as a word in an anchor of at most six words. Under content sections such as `/blog/` or `/webinars/` the second segment must be the keyword alone, so `/blog/our-team-grows` is not a team page. A few rules drop false matches: a body link whose only keyword is `company` is not an about page, `Team plan` in a product menu is not a team page, login or support links are not case studies, and `technology partners` is an integration page rather than a partner page.
+- **Scoring.** A URL keyword and an anchor keyword add 3 each, a header or nav link adds 2 and a footer link 1, a one-segment path adds 2 and a two-segment path 1, and a link on the start page's exact host adds 1. `trust_security_legal` prefers security, trust, and compliance pages over a DPA, and a DPA over a legal page. Ties go to the shorter URL; for contact, a non-sales link wins.
+- **Caps.** One page per type, except up to 3 `offices_locations` pages and up to 5 `products_services` pages: the products index plus pages in the same menu or under its path. When the index heads a header or nav dropdown, the dropdown's other untyped items fill the remaining slots, skipping login, signup, demo, and content links.
+- **Sitemap fallback.** When no start-page link matches a type, sitemap URLs from the report are classified by path alone (`source: "sitemap"`, no anchor or region). `industries` falls back to `/solutions/<name>` pages.
+- **Dead pages.** Pages the crawl fetched that returned 404 or 410 or have a soft-404 title are never selected; the next candidate wins.
+
+The start page is always read for `--types`, even when the sitemap already filled `--limit`. Sitemap fallback only sees URLs within `--limit`, `--include`, and `--exclude`.
+
 ## API
 
 ```sh
@@ -68,7 +93,7 @@ curl -sS http://localhost:8083/map \
   -d '{"url":"https://example.com","depth":3,"render":"auto"}'
 ```
 
-`POST /map` takes `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore"}` and returns the same report.
+`POST /map` takes `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types"}` and returns the same report; `"types": true` adds `pages`.
 
 ## Benchmark
 

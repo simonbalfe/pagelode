@@ -180,9 +180,9 @@ flowchart TD
 ```
 
 1. **Clearance replay.** When a browser render has stored a clearance for the host, tls-client replays it (provider `replay`). Usable content is returned and `dead` stops the waterfall. Anything else forgets the clearance and continues.
-2. **Remembered route.** When the host has a remembered `patchright` route or matches a protected domain, the browser service runs first. Content is returned if usable, `dead` stops the waterfall, and anything else, including a transport error, goes to CapSolver. The HTTP step never runs.
-3. **HTTP.** `tls-client` loads the page and the classifier sorts the result.
-4. **Usable content.** The result is `accept` and content extraction produced something. For text, the body must not be blank. For a PDF, the text extracted from it must not be blank; a scanned PDF without a text layer has none. For HTML, `extract.HTML` must return non-blank Markdown. Any other content type is not usable.
+2. **Remembered route.** When the host has a remembered `patchright` route or matches a protected domain, the browser service runs first. Content is returned if usable, `dead` stops the waterfall, and anything else, including a transport error, goes to CapSolver. The HTTP step never runs. `--toggles` (API `toggles`) starts at Chrome the same way, so the switch can be clicked, but its success is not remembered as the host's route.
+3. **HTTP.** `tls-client` loads the page, following at most 10 redirects within `PAGELODE_HTTP_TIMEOUT`, and the classifier sorts the result. The requested URL and every redirect hop are returned as `redirectChain`. A `429` or `503` that carries `Retry-After` and no anti-bot vendor is loaded once more after the stated wait (seconds or an HTTP date, capped at 60 s); the retry is skipped when the wait would pass the request deadline, and the second response is routed as below.
+4. **Usable content.** The result is `accept` and content extraction produced something. For text (`text/*`, JSON, JavaScript, XML, and every `+xml` type such as RSS and Atom feeds), the body must not be blank. For a PDF, the text extracted from it must not be blank; a scanned PDF without a text layer has none. For HTML, `extract.HTML` must return non-blank Markdown. Any other content type is not usable.
 5. **Routing from the HTTP result.**
    - `dead` stops the waterfall.
    - A DataDome challenge goes to CapSolver first when it is configured, and to Chrome if that fails. Chrome cannot pass a DataDome captcha on its own, and solving it in the browser needs a user agent CapSolver accepts.

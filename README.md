@@ -21,15 +21,17 @@ make run-browser   # in a second terminal
 |---|---|---|
 | `pagelode <URL>` / `extract` | Load one page and clean it | Markdown, or `--json` with links and loader attempts |
 | `extract batch` | `extract` for millions of URLs across many machines | Gzipped JSONL; queue in Postgres |
+| `check` | Triage a domain: live, dead, parked, placeholder, blocked, or redirected; Cloudflare, anti-bot, JS rendering, language; `--tech` adds detected technologies | Summary lines, or `--json` with evidence |
 | `map` | List a site's pages, page templates, and script endpoints | One URL per line, or `--json` |
 | `map endpoints` | Find the data endpoints behind a page | JSON report |
-| `emails` | Find published email addresses on a site; `--input` for a list of sites | One address per line, or Postgres (`PAGELODE_DATABASE_URL`) with `--input` |
+| `emails` | Find published email addresses on a site; `--addresses` adds postal addresses and phones; `--input` for a list of sites | One address per line, JSON with `--addresses`, or Postgres (`PAGELODE_DATABASE_URL`) with `--input` |
 | `google` | Search Google; `--ai-overview` adds the AI Overview, `--fill-pool` stocks browser-minted cookies so searches replay over plain HTTP | Overview and numbered results, or `--json` |
 | `profile login` | Save a signed-in browser for `--profile` | Named profile |
 | `serve` | Run the same operations as an HTTP API | API on `PORT` (default `8083`) |
 
 ```sh
 pagelode example.com
+pagelode check --tech getfreshoffers.com
 pagelode map --json example.com
 pagelode map endpoints https://example.com/listings
 pagelode emails example.com
@@ -53,6 +55,7 @@ Starts the API on `8083`, the browser service on `127.0.0.1:8090`, and Postgres 
 
 - [CLI reference](docs/cli.md): every command, flag, and exit status
 - [HTTP API](docs/api.md)
+- [Domain checks](docs/check.md): status, parking, redirects, anti-bot, language, and technology detection
 - [Site mapping](docs/map.md)
 - [Endpoint discovery](docs/discovery.md)
 - [Email finding](docs/emails.md)

@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Email finding
-description: How pagelode emails and POST /emails crawl a site for published addresses, including limits, render modes, bulk input, and profiles.
+description: How pagelode emails and POST /emails crawl a site for published addresses, postal addresses, and phone numbers, including limits, render modes, bulk input, and profiles.
 tags: [emails, crawling, cli, api]
 sources:
   - resource: ../pkg/emails/
@@ -16,20 +16,21 @@ generated: { by: human:simon, at: 2026-10-20T23:51:05Z }
 ---
 # Email finding
 
-`pagelode emails` and `POST /emails` search a website for published email addresses. The CLI prints unique addresses. The API and verbose CLI output include source URLs, discovery methods, page outcomes, and crawl coverage.
+`pagelode emails` and `POST /emails` search a website for published email addresses, and with `--addresses` also its postal addresses, phone numbers, and store locator. The CLI prints unique addresses. The API and verbose CLI output include source URLs, discovery methods, page outcomes, and crawl coverage.
 
 ## CLI
 
 ```sh
 pagelode emails example.com
 pagelode emails --verbose example.com
+pagelode emails --addresses example.com
 pagelode emails --max-pages 10 --max-emails 50 --max-duration 15s example.com
 pagelode emails --render never example.com
 pagelode emails --render always https://example.com/team
 pagelode emails --profile account https://app.example.com
 ```
 
-Place options before the URL. By default, output contains one email address per line and is empty when no addresses are found. Add `--verbose` for the complete JSON report, including sources, page outcomes, warnings, and crawl statistics. A partial crawl prints its collected addresses and exits successfully; a crawl where every page failed exits with an error.
+Place options before the URL. By default, output contains one email address per line and is empty when no addresses are found. Add `--verbose` (or `--json`, `-j`) for the complete JSON report, including sources, page outcomes, warnings, and crawl statistics. `--addresses` adds [contact details](#postal-addresses-and-phones) and always prints the JSON report. A partial crawl prints its collected addresses and exits successfully; a crawl where every page failed exits with an error.
 
 ### Many sites
 
@@ -39,7 +40,7 @@ pagelode emails --input sites.txt
 cat sites.txt | pagelode emails --input - --workers 64 --database postgres://user:pass@other-host/db
 ```
 
-`--input` reads one URL or domain per line, crawls the sites in parallel (`--workers`, default 32), and writes the results to Postgres at `--database` (default `PAGELODE_DATABASE_URL`) instead of printing addresses; it fails when neither is set. Unless set, the per-site limits drop to 8 pages, 50 addresses, and 20 s, and rendering defaults to `never`. `--profile` and `--verbose` are not accepted with `--input`. Sites already in the database are skipped, so rerunning an interrupted command resumes it. Table layout is in the [CLI reference](cli.md#pagelode-emails).
+`--input` reads one URL or domain per line, crawls the sites in parallel (`--workers`, default 32), and writes the results to Postgres at `--database` (default `PAGELODE_DATABASE_URL`) instead of printing addresses; it fails when neither is set. Unless set, the per-site limits drop to 8 pages, 50 addresses, and 20 s, and rendering defaults to `never`. `--profile` and `--verbose` are not accepted with `--input`. With `--addresses`, each site's contact details are stored as JSON in `email_sites.contacts`. Sites already in the database are skipped, so rerunning an interrupted command resumes it. Table layout is in the [CLI reference](cli.md#pagelode-emails).
 
 ## API
 
@@ -57,6 +58,7 @@ curl -sS http://localhost:8083/emails \
 | `maxDurationMs` | 30000 | 1000–120000 |
 | `render` | `auto` | `auto`, `never`, `always` |
 | `profile` | None | Existing saved profile name |
+| `addresses` | `false` | `true` adds postal addresses, phones, and store locator to the report |
 
 Example address entry:
 
@@ -86,6 +88,28 @@ The extractor reads full HTML before Markdown cleanup, preserving contact detail
 
 `auto` starts with HTTP and escalates JavaScript shells or pages with signals of dynamically loaded contact data to a browser capture in the browser service. Hosts with a remembered Patchright route or a protected-domain rule skip HTTP. A dead HTTP page stops there. If HTTP already yields addresses, it keeps that fast result. `always` captures browser-rendered pages even when HTTP would find addresses; use it to inspect additional JavaScript-loaded contacts. `never` stays on HTTP and reports an error for pages that need a browser. An unusable capture falls back to CapSolver when it is configured. Usable anonymous captures record the route for the host. Browser captures observe traffic until the page goes quiet, for at most 500 ms after loading, so later interactions and slower delayed responses can require future readiness controls.
 
+## Postal addresses and phones
+
+With `--addresses` (`"addresses": true`), the report gains these top-level fields:
+
+```json
+{
+  "addresses": [
+    {"street": "2 Canal Park", "city": "Cambridge", "region": "MA", "postalCode": "02141", "country": "US", "raw": "2 Canal Park, Cambridge, MA 02141, US", "sourceUrl": "https://example.com/", "method": "json_ld", "headquarters": true}
+  ],
+  "phones": [
+    {"number": "+1 617 555 0100", "sourceUrl": "https://example.com/", "method": "json_ld"}
+  ],
+  "storeLocator": {"vendor": "Yext", "sourceUrl": "https://example.com/locations", "path": "/locations/", "locationUrls": 12},
+  "locationCount": 12,
+  "claimedLocations": "over 50 offices"
+}
+```
+
+Contacts come from the pages the crawl already loads whose path is the start page or the home page, or contains a segment starting with `contact`, `location`, `office`, `branch`, `stores`, `store-locator`, `store-finder`, `find-us`, `visit-us`, `directions`, `about`, `company`, or `who-we-are`. Address `method` is `json_ld` (Schema.org `PostalAddress`, including an Organization or LocalBusiness `address` string), `microdata`, `address_element` (`<address>` text), `map_embed` (the query of an embedded Google Map), or `text` (a US street, city, two-letter state, and ZIP in visible text). Structured fields are filled when the source supplies them or the US pattern matches; other recognised addresses keep only `raw`. PO boxes, mailing addresses, registered agents, virtual mailboxes, and addresses inside JSON-LD people, products, events, or articles are excluded. Addresses are deduplicated on a normalized street and five-digit postal code, keeping the most structured source.
+
+The first address is marked `headquarters`: an organization's JSON-LD street address, otherwise one labelled headquarters, head office, or main office, otherwise the first from a contact or location page. `phones` lists JSON-LD `telephone` values first, then `tel:` links from contact, location, home, and about pages in that order, deduplicated by digits; the first is the main phone. `storeLocator` names a recognised locator vendor (Yext, Brandify, StoreRocket, Storepoint, Stockist, Bullseye, SweetIQ, Uberall) and counts distinct same-site links under `/locations/`, `/stores/`, `/branches/`, or `/offices/`. `locationCount` is the larger of the unique address count and that link count. `claimedLocations` is the first claim such as "over 50 offices" or "stores in 12 countries" on those pages. Fields are omitted when `addresses` is not requested.
+
 ## Authenticated searches
 
 ```sh
@@ -99,4 +123,4 @@ Address syntax and presence establish that an address was published; they do not
 
 ## Code organization
 
-`emails` owns request validation, page loading policy, candidate selection, address decoding, and bounded crawling. The CLI and API share its service. HTTP and the Patchright browser service provide the acquisition and capture implementations; the browser service contains no email extraction logic.
+`emails` owns request validation, page loading policy, candidate selection, address decoding, contact extraction, and bounded crawling. The CLI and API share its service. HTTP and the Patchright browser service provide the acquisition and capture implementations; the browser service contains no email extraction logic.

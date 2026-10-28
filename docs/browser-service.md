@@ -99,7 +99,7 @@ Errors always look like `{"error":{"code","message"}}`.
 
 | Field | Default | Notes |
 |---|---|---|
-| `engine` | `chrome` | `chrome` renders in a warm Patchright Chrome. `lightpanda` renders in a fresh [Lightpanda](#lightpanda) process; it takes no `capture`, `explore`, `scroll`, `profile`, or `identity` |
+| `engine` | `chrome` | `chrome` renders in a warm Patchright Chrome. `lightpanda` renders in a fresh [Lightpanda](#lightpanda) process; it takes no `capture`, `explore`, `scroll`, `toggles`, `profile`, or `identity` |
 | `url` | required | `http` or `https` |
 | `timeout_ms` | `45000` | 1,000 to 120,000 |
 | `wait_until` | `domcontentloaded` | `commit`, `domcontentloaded`, `load`, `networkidle` |
@@ -112,10 +112,11 @@ Errors always look like `{"error":{"code","message"}}`.
 | `capture` | none | `{wait_ms, max_requests, max_body_bytes, max_total_bytes}` adds captured network traffic. `wait_ms` replaces `settle_ms` as the longest quiet wait. Limits: requests 1–200 (default 200), bytes per body 1–262,144 (default 262,144), total body bytes 1–2,097,152 (default 2,097,152) |
 | `explore` | none | `{max_clicks}` (0 to 50, default 10) scrolls the page and clicks safe controls after the load; see [Exploring a page](#exploring-a-page) |
 | `scroll` | none | `{max_steps, step_wait_ms}` scrolls the page after the load and settle so lazily loaded sections appear in `html`. `max_steps` 1 to 50 (default 12); `step_wait_ms` 100 to 5,000 (default 500). It first waits up to 4 s for the page height to settle and clears scroll locks (`overflow`, `height`, and `position` on `html` and `body`, which consent dialogs set to freeze the page), then scrolls in steps of 0.9 viewport heights. It stops after two steps with no growth and no movement, 2 s before `timeout_ms`, or when a challenge remains. Unlike `explore`, it never clicks |
+| `toggles` | `false` | Click the page's monthly/annual style switch and return the HTML of each state in `variants`; see [Toggle capture](#toggle-capture) |
 | `profile` | none | Render inside a saved login profile |
 | `identity` | derived | Which warm browser identity to use (see below) |
 
-The response contains `status_code`, `final_url`, `title`, `html` (the DOM after JavaScript), `user_agent`, `headers`, `cookies`, `replay`, and, when present, `challenge`, `wait_for_matched`, `traffic`, and `explored_urls`.
+The response contains `status_code`, `final_url`, `title`, `html` (the DOM after JavaScript), `user_agent`, `headers`, `cookies`, `replay`, and, when present, `challenge`, `wait_for_matched`, `traffic`, `explored_urls`, and `variants`.
 
 - `cookies` are the browser's cookies that apply to the requested URL or the final URL. An identity's browser is shared by every site it renders, so cookies from other sites are left out.
 - `headers` are the response headers of the last main-frame document.
@@ -182,6 +183,16 @@ Never clicked:
 - hidden, disabled, `aria-disabled`, `inert`, or covered controls, and tabs already selected
 
 The response gains `explored_urls`: distinct same-origin absolute URLs the page became after a click, excluding the start URL, at most 200. It is always present when `explore` was sent (empty if nothing changed the URL). `html`, `title`, and `final_url` describe the start page after exploration, so `status_code`, `headers`, and `replay` still come from the original document. The work counts against `timeout_ms`; exploration stops 2 s before it. Go's `Client.Explore` sends `explore` and maps `explored_urls` to `Document.ExploredURLs`.
+
+### Toggle capture
+
+`toggles: true` makes the render click a billing-period switch, such as the monthly/annual toggle on a pricing page, and return the page in each state (`src/render/toggles.ts`). It runs after the normal load, settle, and any `scroll` or `explore`, and is skipped when a challenge remains. `html`, `title`, and `final_url` still describe the page as loaded.
+
+1. **Find.** The service looks for visible, enabled controls (buttons, links that stay on the page, labels, radios, checkboxes, tabs, switches, and `aria-pressed`/`aria-checked`/`aria-selected` elements, then pointer-cursor text elements) whose label, at most 60 characters, reads as monthly (`monthly`, `per month`, `billed monthly`) or annual (`annual`, `yearly`, `per year`, `billed annually`). A group with one control per period wins; otherwise a lone switch or checkbox whose surrounding text names both periods.
+2. **Click.** Each period not already active is clicked with a real click (a DOM `click()` when the real one fails), then the page gets up to 1.5 s to go quiet. Main-frame navigations are aborted and popups are closed; if the URL path still changes, the service goes back and stops.
+3. **Return.** `variants` holds `{label, html}` for the starting state and each new state, at most 3, with identical DOMs dropped. `label` is `monthly` or `annual`, or `default` when the starting state could not be told apart. It is an empty list when no switch was found. Clicking stops 3 s before `timeout_ms`.
+
+Never clicked: controls whose label matches `buy|checkout|purchase|subscribe|sign up|sign in|log in|get started|start|trial|contact|demo|book|order|cart|download|pay now|choose|upgrade|register|try` or contains a price. The service only clicks and returns HTML; Go converts each variant to Markdown. Go sends `toggles` when `fetch.WithToggles` is set on the render context (`pagelode extract --toggles`) and maps `variants` to `Document.Variants`.
 
 ### Sessions for agents
 

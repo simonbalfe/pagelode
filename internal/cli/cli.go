@@ -21,7 +21,9 @@ import (
 	"github.com/simonbalfe/pagelode/pkg/emails"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
 	"github.com/simonbalfe/pagelode/pkg/google"
+	"github.com/simonbalfe/pagelode/pkg/site"
 	"github.com/simonbalfe/pagelode/pkg/sitemap"
+	"github.com/simonbalfe/pagelode/pkg/tech"
 )
 
 const version = "0.1.0"
@@ -79,6 +81,9 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	if args[0] == "google" {
 		return app.googleSearch(configuration, args[1:], stdout, stderr)
 	}
+	if args[0] == "check" {
+		return app.check(configuration, args[1:], stdout, stderr)
+	}
 	if args[0] == "map" {
 		if len(args) > 1 && args[1] == "endpoints" {
 			return app.endpoints(configuration, args[2:], stdout, stderr)
@@ -133,7 +138,7 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 		return nil, fmt.Errorf("configure browser service: %w", err)
 	}
 	extractLimiter := fetch.NewLimiter(configuration.MaxConcurrency, configuration.MaxWaiting)
-	httpClient := fetch.NewFollowingHTTPClient(identities.ProxyFor)
+	httpClient := fetch.NewFollowingHTTPClient(identities.ProxyFor).WithTimeout(configuration.HTTPTimeout)
 	capSolverFetcher, captchaTasks, err := capSolver(configuration)
 	if err != nil {
 		return nil, err
@@ -149,11 +154,24 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 		emailFinder:    emails.New(emailLoader, extractLimiter, configuration.MaxConcurrency),
 		discoverer:     discovery.New(renderer).WithProxy(configuration.ProxyURL != ""),
 		google:         google.New(googleCookies, browser.NewOneOff(browserClient, captchaTasks, httpClient), httpClient, extractLimiter),
-		extractor:      fetch.NewService(httpClient, lightpanda, renderer, capSolverFetcher, routes, clearances),
+		extractor:      extractor(configuration, httpClient, lightpanda, renderer, capSolverFetcher, routes, clearances),
 		extractLimiter: extractLimiter,
 		routes:         routes,
 		store:          persistence,
 	}, nil
+}
+
+func extractor(configuration Config, httpClient fetch.Fetcher, lightpanda fetch.Fetcher, renderer fetch.Fetcher, capSolverFetcher fetch.Fetcher, routes *fetch.Routes, clearances *fetch.Clearances) *fetch.Service {
+	service := fetch.NewService(httpClient, lightpanda, renderer, capSolverFetcher, routes, clearances)
+	if configuration.DNSConcurrency == 0 {
+		return service
+	}
+	return service.WithResolver(fetch.NewResolver(fetch.ResolverOptions{
+		Server:      configuration.DNSServer,
+		Concurrency: configuration.DNSConcurrency,
+		Timeout:     configuration.DNSTimeout,
+		CacheTTL:    configuration.DNSCacheTTL,
+	}))
 }
 
 func capSolver(configuration Config) (fetch.Fetcher, browser.Tasks, error) {
@@ -171,7 +189,7 @@ func capSolver(configuration Config) (fetch.Fetcher, browser.Tasks, error) {
 		}
 		proxyURL = resolved
 	}
-	solverHTTP := fetch.NewHTTPClient(proxyURL)
+	solverHTTP := fetch.NewHTTPClient(proxyURL).WithTimeout(configuration.HTTPTimeout)
 	client, err := browser.NewCapSolver(api, proxyURL, solverHTTP, solverHTTP)
 	if err != nil {
 		return nil, nil, fmt.Errorf("configure CapSolver: %w", err)
@@ -183,18 +201,26 @@ func capSolver(configuration Config) (fetch.Fetcher, browser.Tasks, error) {
 }
 
 type extractFlags struct {
-	json     *bool
-	maxChars *int
-	mode     *string
-	scroll   *int
+	json       *bool
+	maxChars   *int
+	mode       *string
+	scroll     *int
+	imageAlt   *bool
+	keepChrome *bool
+	toggles    *bool
+	tech       *bool
 }
 
 func defineExtractFlags(flags *flag.FlagSet) extractFlags {
 	defined := extractFlags{
-		json:     flags.Bool("json", false, "print the complete JSON result"),
-		maxChars: flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
-		mode:     flags.String("mode", string(fetch.ModeAuto), "content to keep: auto (whole cleaned page, article if cleaning lost it), article (main article only), or full (whole cleaned page)"),
-		scroll:   flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
+		json:       flags.Bool("json", false, "print the complete JSON result"),
+		maxChars:   flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
+		mode:       flags.String("mode", string(fetch.ModeAuto), "content to keep: auto (whole cleaned page, article if cleaning lost it), article (main article only), or full (whole cleaned page)"),
+		scroll:     flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
+		imageAlt:   flags.Bool("image-alt", false, "keep image alt text inline as [img: alt] instead of Markdown images"),
+		keepChrome: flags.Bool("keep-chrome", false, "keep header, navigation, and footer text in trailing ## Header and ## Footer sections"),
+		toggles:    flags.Bool("toggles", false, "render in the browser, click monthly/annual style switches, and return each state as a variant"),
+		tech:       flags.Bool("tech", false, "add a tech array of detected technologies (CDN, CMS, analytics, chat, consent, ecommerce, booking, video, anti-bot) to the JSON result (implies --json)"),
 	}
 	flags.BoolVar(defined.json, "j", false, "print the complete JSON result")
 	return defined
@@ -216,19 +242,32 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	result, err := a.extractor.Extract(ctx, flags.Arg(0), fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll})
+	options := fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll, ImageAlt: *defined.imageAlt, KeepChrome: *defined.keepChrome, Toggles: *defined.toggles}
+	result, err := a.extractor.Extract(ctx, flags.Arg(0), options)
 	if err != nil {
 		return err
 	}
-	if *defined.json {
+	if *defined.json || *defined.tech {
+		var output any = result
+		if *defined.tech {
+			output = struct {
+				fetch.Result
+				Tech []tech.Finding `json:"tech"`
+			}{result, site.Technologies(result)}
+		}
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
-		if err := encoder.Encode(result); err != nil {
+		if err := encoder.Encode(output); err != nil {
 			return fmt.Errorf("write result: %w", err)
 		}
 	} else if result.Content != "" {
 		if _, err := fmt.Fprintln(stdout, result.Content); err != nil {
 			return fmt.Errorf("write content: %w", err)
+		}
+		for _, variant := range result.Variants {
+			if _, err := fmt.Fprintf(stdout, "\n## Variant: %s\n\n%s\n", variant.Label, variant.Content); err != nil {
+				return fmt.Errorf("write content: %w", err)
+			}
 		}
 	}
 	if result.Outcome != "ok" {

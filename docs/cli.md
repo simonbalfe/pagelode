@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: CLI reference
-description: Commands, flags, defaults, and exit statuses of the pagelode CLI, covering extract, batch, map, emails, google, profile, and serve.
+description: Commands, flags, defaults, and exit statuses of the pagelode CLI, covering extract, batch, check, map, emails, google, profile, and serve.
 tags: [cli, usage]
 sources:
   - resource: ../internal/cli/
@@ -18,11 +18,12 @@ pagelode extract [--json] <URL>
 pagelode extract batch import [--database <postgres-url>] <file|->
 pagelode extract batch run [--http-workers 1000] [--browser-workers -1] [--out data/pages] [--until-empty] [--progress-interval 10s]
 pagelode extract batch status | retry [--state failed|dead]
-pagelode map [--limit 500] [--max-duration 30s] [--depth 2] [--render never] [--explore] [--include <path>] [--exclude <path>] [--subdomains] [--json] <URL>
+pagelode check [--tech] [--english] [--no-render] [--json] <URL>
+pagelode map [--limit 500] [--max-duration 30s] [--depth 2] [--render never] [--explore] [--include <path>] [--exclude <path>] [--subdomains] [--types] [--json] <URL>
 pagelode map endpoints [--wait-ms 1500] [--profile <name>] [--stealth] [--verbose] <URL>
 pagelode map endpoints --har <capture.har> [<URL>]
-pagelode emails [--max-pages 20] [--max-emails 100] [--max-duration 30s] [--render auto] [--profile <name>] [--verbose] <URL>
-pagelode emails --input <file|-> [--database <postgres-url>] [--workers 32] [--max-pages 8] [--max-emails 50] [--max-duration 20s] [--render never]
+pagelode emails [--max-pages 20] [--max-emails 100] [--max-duration 30s] [--render auto] [--profile <name>] [--addresses] [--verbose] <URL>
+pagelode emails --input <file|-> [--database <postgres-url>] [--workers 32] [--max-pages 8] [--max-emails 50] [--max-duration 20s] [--render never] [--addresses]
 pagelode google [--ai-overview] [--json] <query>
 pagelode google --fill-pool <n> [--workers 4] [--stop-after-failures 30]
 pagelode profile login <name> <URL>
@@ -49,10 +50,14 @@ Loads one page through the waterfall and prints clean Markdown. `pagelode <URL>`
 
 | Option | Default | Effect |
 |---|---|---|
-| `--json`, `-j` | off | Print the complete result: content, title, links, provider, and every loader attempt |
+| `--json`, `-j` | off | Print the complete result: content, title, links, provider, every loader attempt, the plain HTTP `redirectChain`, and any toggle `variants` |
 | `--max-chars` | 12000 | Maximum Markdown characters returned; longer content is cut and ends with `[truncated]`. `0` returns the whole page. Negative values are rejected. `extract batch` always uses the default |
 | `--mode` | `auto` | `auto` returns the whole cleaned page (navigation, asides, and page-level headers and footers removed), falling back to the main article only when cleaning removed it; `article` always returns only the main article; `full` always returns the whole cleaned page. Unknown values are rejected |
 | `--scroll` | `0` | Scroll the page up to this many screens (0 to 50) in the browser so lazily loaded sections appear. `0` leaves the page unscrolled. It only affects pages rendered in the browser |
+| `--image-alt` | off | Write each image that has alt text as `[img: alt]` inline instead of a Markdown image |
+| `--keep-chrome` | off | Append the page header and navigation text as `## Header` and the footer text as `## Footer` after the content, pieces joined with ` \| `, instead of dropping them. The sections are added after `--max-chars` truncation, so a long page keeps them |
+| `--toggles` | off | Skip HTTP and render in the browser, click the page's monthly/annual style switch, and return each state as a variant (`label`, `content`); see [toggle capture](browser-service.md#toggle-capture). The text output prints each variant under `## Variant: <label>`. Toggled renders are not remembered as the host's route |
+| `--tech` | off | Add a `tech` array of detected technologies (`name`, `category`, `confidence`, `evidence`) to the JSON result; implies `--json`. See [technology detection](check.md#technology-detection) |
 
 ### `pagelode extract batch`
 
@@ -81,7 +86,8 @@ Lists the page URLs of one site, one per line. See [site mapping](map.md) for cr
 | `--depth` | `2` | Link levels to follow from the start page, 1–5 |
 | `--render` | `never` | `never`, `auto`, or `always`: when pages load in the browser service |
 | `--explore` | off | Scroll and click safe controls on the start page to reveal links; needs `--render auto` or `always` |
-| `--json` | off | Print the report: each URL with its `source` (`sitemap`, `page`, `link`, `rendered`, or `explore`) and `lastModified`, plus `endpoints`, `templates`, crawl counts, and warnings |
+| `--types` | off | Pick the best `about`, `team`, `products_services`, `contact`, `pricing`, `careers`, and other typed pages from the start page's links, falling back to sitemap URLs. Prints `type<TAB>url` lines instead of the URL list; with `--json` the report gains `pages`. See [page types](map.md#page-types) |
+| `--json`, `-j` | off | Print the report: each URL with its `source` (`sitemap`, `page`, `link`, `rendered`, or `explore`) and `lastModified`, plus `endpoints`, `templates`, crawl counts, and warnings |
 
 ### `pagelode map endpoints`
 
@@ -94,6 +100,23 @@ Captures one page's network traffic in the browser service and prints a JSON rep
 | `--stealth` | off | Refuse to run unless `PAGELODE_PROXY_URL` is set. Every capture already uses the Patchright browser service |
 | `--verbose` | off | Include request evidence, matching scores, and loading details |
 | `--har` | none | Analyze a HAR file instead of opening a browser. An optional URL names the page it came from |
+
+## `pagelode check`
+
+Triages one domain: whether it is live, dead, parked, a placeholder, blocked by a bot wall, or redirected to an unrelated site, with its final URL, redirect type, Cloudflare, anti-bot vendor, JavaScript rendering, language, and DNS. See [domain checks](check.md).
+
+| Option | Default | Effect |
+|---|---|---|
+| `--tech` | off | Also detect the technologies the home page uses: CMS, CDN, analytics, chat, cookie consent, ecommerce, buy-now-pay-later, booking, video, captcha, and anti-bot |
+| `--english` | off | When a live site is not in English, look for its English version through `hreflang` links and `/en/`, and report `englishUrl` |
+| `--no-render` | off | Never load the site in the browser service. JavaScript rendering stays unknown when the plain page looks like a shell |
+| `--json`, `-j` | off | Print the full report with every evidence entry |
+
+```sh
+pagelode check example.com
+pagelode check --tech --json example.com
+pagelode check --english --no-render example.de
+```
 
 ## `pagelode emails`
 
@@ -109,9 +132,10 @@ Crawls one site and prints one published email address per line. With `--input`,
 | `--max-duration` | `30s` | `20s` | Crawl time budget per site, 1s–2m |
 | `--render` | `auto` | `never` | `auto` uses a browser only when needed, `never` stays on HTTP, `always` renders every page |
 | `--profile` | none | not allowed | Use a saved signed-in browser profile; every page loads in Patchright |
-| `--verbose` | off | not allowed | Print the full JSON report: sources, page outcomes, and crawl details |
+| `--addresses` | off | off | Also extract postal addresses, phone numbers, location counts, and store locators from home, contact, about, and location pages; prints the full JSON report |
+| `--verbose`, `--json`, `-j` | off | not allowed | Print the full JSON report: sources, page outcomes, and crawl details |
 
-With `--input`, the `pagelode.email_sites` table holds one row per crawled site with its outcome, page counts, duration, any error, and when it was scraped, and the `pagelode.email_addresses` table holds one row per address and source page. Sites already in `email_sites` are skipped, so interrupting with Ctrl-C and rerunning resumes. Delete a site's row from `email_sites` (its addresses go with it) to crawl it again.
+With `--input`, the `pagelode.email_sites` table holds one row per crawled site with its outcome, page counts, duration, any error, `--addresses` results as JSON in `contacts`, and when it was scraped, and the `pagelode.email_addresses` table holds one row per address and source page. Sites already in `email_sites` are skipped, so interrupting with Ctrl-C and rerunning resumes. Delete a site's row from `email_sites` (its addresses go with it) to crawl it again.
 
 ## `pagelode google`
 
@@ -150,4 +174,4 @@ Starts the HTTP API on `PORT` (default `8083`). See [HTTP API](api.md).
 
 ## Exit status
 
-`0` on success. `1` on any error, including a failed extraction or an endpoint capture whose outcome is not `ok`. The JSON output is still printed before a failed `--json` extraction or endpoint capture exits. `emails` exits `0` on a partial crawl and `1` only when every page failed. `map` exits `1` only when it found no URL and could not load the site. `google` exits `1` when Google returned neither results nor an AI Overview, after printing the `--json` result.
+`0` on success. `1` on any error, including a failed extraction or an endpoint capture whose outcome is not `ok`. The JSON output is still printed before a failed `--json` extraction or endpoint capture exits. `check` exits `0` whatever the site's status, and `1` only for invalid input or a timeout. `emails` exits `0` on a partial crawl and `1` only when every page failed. `map` exits `1` only when it found no URL and could not load the site. `google` exits `1` when Google returned neither results nor an AI Overview, after printing the `--json` result.

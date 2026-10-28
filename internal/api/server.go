@@ -16,7 +16,9 @@ import (
 	"github.com/simonbalfe/pagelode/pkg/emails"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
 	"github.com/simonbalfe/pagelode/pkg/google"
+	"github.com/simonbalfe/pagelode/pkg/site"
 	"github.com/simonbalfe/pagelode/pkg/sitemap"
+	"github.com/simonbalfe/pagelode/pkg/tech"
 )
 
 const maximumRequestBytes = 16 << 10
@@ -48,6 +50,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("POST /extract", s.extract)
+	mux.HandleFunc("POST /check", s.check)
 	mux.HandleFunc("POST /discover", s.discover)
 	mux.HandleFunc("POST /emails", s.emails)
 	mux.HandleFunc("POST /google", s.googleSearch)
@@ -72,10 +75,14 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	input := struct {
-		URL      string `json:"url"`
-		MaxChars *int   `json:"maxChars"`
-		Mode     string `json:"mode"`
-		Scroll   int    `json:"scroll"`
+		URL        string `json:"url"`
+		MaxChars   *int   `json:"maxChars"`
+		Mode       string `json:"mode"`
+		Scroll     int    `json:"scroll"`
+		ImageAlt   bool   `json:"imageAlt"`
+		KeepChrome bool   `json:"keepChrome"`
+		Toggles    bool   `json:"toggles"`
+		Tech       bool   `json:"tech"`
 	}{}
 	if err := decoder.Decode(&input); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -89,6 +96,9 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	options := fetch.DefaultOptions()
 	options.Mode = fetch.Mode(input.Mode)
 	options.Scroll = input.Scroll
+	options.ImageAlt = input.ImageAlt
+	options.KeepChrome = input.KeepChrome
+	options.Toggles = input.Toggles
 	if input.MaxChars != nil {
 		options.MaxCharacters = *input.MaxChars
 	}
@@ -124,6 +134,13 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 		"duration_ms", time.Since(started).Milliseconds(),
 		"host", hostname(input.URL),
 	)
+	if input.Tech {
+		writeJSON(response, http.StatusOK, struct {
+			fetch.Result
+			Tech []tech.Finding `json:"tech"`
+		}{result, site.Technologies(result)})
+		return
+	}
 	writeJSON(response, http.StatusOK, result)
 }
 

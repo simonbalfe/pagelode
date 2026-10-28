@@ -31,6 +31,7 @@ type mapFlags struct {
 	render     *string
 	explore    *bool
 	jsonOutput *bool
+	types      *bool
 	include    *stringList
 	exclude    *stringList
 }
@@ -44,6 +45,8 @@ func defineMapFlags(flags *flag.FlagSet) mapFlags {
 	options.render = flags.String("render", "never", "load pages in a browser: never, auto (only pages that need JavaScript), or always")
 	options.explore = flags.Bool("explore", false, "scroll and click safe controls on the start page in a browser to reveal more links (needs --render auto or always)")
 	options.jsonOutput = flags.Bool("json", false, "print the complete JSON report")
+	flags.BoolVar(options.jsonOutput, "j", false, "print the complete JSON report")
+	options.types = flags.Bool("types", false, "classify the start page's links into page types (about, pricing, contact, products...) and print the best page of each type")
 	flags.Var(options.include, "include", "only URLs whose path matches this `pattern`, e.g. /blog/* (repeatable)")
 	flags.Var(options.exclude, "exclude", "skip URLs whose path matches this `pattern` (repeatable)")
 	return options
@@ -76,6 +79,7 @@ func (a *application) siteMap(configuration Config, args []string, stdout, stder
 		Depth:         *options.depth,
 		Render:        *options.render,
 		Explore:       *options.explore,
+		Types:         *options.types,
 	})
 	if err != nil {
 		return err
@@ -85,6 +89,12 @@ func (a *application) siteMap(configuration Config, args []string, stdout, stder
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(report); err != nil {
 			return fmt.Errorf("write map: %w", err)
+		}
+	} else if *options.types {
+		for _, page := range report.Pages {
+			if _, err := fmt.Fprintf(stdout, "%s\t%s\n", page.Type, page.URL); err != nil {
+				return fmt.Errorf("write map: %w", err)
+			}
 		}
 	} else {
 		for _, entry := range report.URLs {

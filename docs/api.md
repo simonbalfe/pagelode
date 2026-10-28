@@ -25,6 +25,9 @@ The `/extract` response contains:
 - `links`: same-site links found on the page
 - `provider`: the loader that succeeded, or for a `failed` or `dead` result the last loader that ran
 - `attempts`: what PageLode tried and why it escalated, including the anti-bot vendor seen on each response (`antiBot`, for example `cloudflare` or `datadome`)
+- `redirectChain`: when the page was loaded over plain HTTP, the requested URL followed by every redirect hop (at most 10 redirects); omitted otherwise
+- `variants`: with `toggles`, one `{label, content}` per captured switch state, such as `monthly` and `annual`, each as clean Markdown; omitted otherwise
+- `tech`: with `tech`, the technologies detected on the fetched page as `{name, category, confidence, evidence}`; see [technology detection](check.md#technology-detection). Omitted otherwise
 
 `maxChars` limits the returned Markdown in Unicode characters. It defaults to 12000; `0` returns the whole page. A negative value returns `400`.
 
@@ -32,15 +35,22 @@ The `/extract` response contains:
 
 `scroll` is the number of screens (0 to 50, default 0) the browser scrolls before extraction so lazily loaded sections appear. It only affects pages rendered in the browser. A value outside the range returns `400`.
 
+`imageAlt` (default `false`) writes each image that has alt text as `[img: alt]` inline. `keepChrome` (default `false`) appends the page header and navigation text as `## Header` and the footer text as `## Footer` instead of dropping them, after `maxChars` truncation. Both apply to `content` and every variant.
+
+`toggles` (default `false`) skips HTTP, renders in the browser, clicks the page's monthly/annual style switch, and returns each state in `variants`; see [toggle capture](browser-service.md#toggle-capture).
+
+`tech` (default `false`) adds the `tech` array, detected from the HTML, headers, and cookies the extraction already fetched; it costs no extra request.
+
 The API serves the same operations as the CLI:
 
 | Endpoint | CLI equivalent | Body |
 |---|---|---|
-| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll"}` |
-| `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore"}` |
+| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll", "imageAlt", "keepChrome", "toggles", "tech"}` |
+| `POST /check` | `pagelode check` | `{"url", "tech", "english", "noRender"}` |
+| `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types"}` |
 | `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |
-| `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render"}` |
+| `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render", "addresses"}` |
 | `POST /google` | `pagelode google` | `{"query", "aiOverview"}` |
 | `GET /healthz` | none | none |
 
-`extract batch`, `emails --input`, `profile login`, and `version` have no API form. Request fields, status codes, and response formats are described in [site mapping](map.md), [endpoint discovery](discovery.md), [email finding](emails.md), and [Google search](google.md).
+`extract batch`, `emails --input`, `profile login`, and `version` have no API form. Request fields, status codes, and response formats are described in [domain checks](check.md), [site mapping](map.md), [endpoint discovery](discovery.md), [email finding](emails.md), and [Google search](google.md).

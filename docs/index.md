@@ -4,13 +4,14 @@ okf_version: "0.2"
 
 # Using PageLode
 
-* [CLI reference](cli.md) - Commands, flags, defaults, and exit statuses of the pagelode CLI, covering extract, batch, map, emails, google, profile, and serve.
+* [CLI reference](cli.md) - Commands, flags, defaults, and exit statuses of the pagelode CLI, covering extract, batch, check, map, emails, google, profile, and serve.
 * [HTTP API](api.md) - Endpoints, request fields and response shape of the pagelode serve HTTP API and their CLI equivalents.
 * [Configuration](configuration.md) - Environment variables for the PageLode Go service and browser service, plus Postgres, proxy sessions, CapSolver, Cloudflare, and protected domains.
 * [Using PageLode as a library](library.md) - Overview of PageLode's importable Go packages under pkg/ with an example of fetching a page.
 
 # Features
 
+* [Domain checks](check.md) - How pagelode check and POST /check triage a domain as live, dead, parked, placeholder, blocked, or redirected, and detect Cloudflare, anti-bot vendors, JavaScript rendering, language, English versions, and technologies.
 * [Site mapping](map.md) - How pagelode map and POST /map discover a site's page URLs, sample and deduplicate crawls, and report templates and endpoints.
 * [Endpoint discovery](discovery.md) - How map endpoints and POST /discover capture page traffic or HAR input and report endpoints, protocols, auth, pagination, and profiles.
 * [Email finding](emails.md) - How pagelode emails and POST /emails crawl a site for published addresses, including limits, render modes, bulk input, and profiles.

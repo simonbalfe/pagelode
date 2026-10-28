@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/simonbalfe/pagelode/pkg/browser"
+	"github.com/simonbalfe/pagelode/pkg/fetch"
 )
 
 type Config struct {
@@ -31,7 +32,12 @@ type Config struct {
 	MaxConcurrency      int
 	MaxWaiting          int
 	RequestTimeout      time.Duration
+	HTTPTimeout         time.Duration
 	RouteTTL            time.Duration
+	DNSServer           string
+	DNSConcurrency      int
+	DNSTimeout          time.Duration
+	DNSCacheTTL         time.Duration
 }
 
 func LoadConfig() (Config, error) {
@@ -75,7 +81,23 @@ func LoadConfig() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	httpTimeout, err := duration("PAGELODE_HTTP_TIMEOUT", fetch.DefaultHTTPTimeout)
+	if err != nil {
+		return Config{}, err
+	}
 	routeTTL, err := duration("PAGELODE_ROUTE_TTL", 30*time.Minute)
+	if err != nil {
+		return Config{}, err
+	}
+	dnsConcurrency, err := integer("PAGELODE_DNS_CONCURRENCY", 64, 0)
+	if err != nil {
+		return Config{}, err
+	}
+	dnsTimeout, err := duration("PAGELODE_DNS_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	dnsCacheTTL, err := duration("PAGELODE_DNS_CACHE_TTL", 10*time.Minute)
 	if err != nil {
 		return Config{}, err
 	}
@@ -133,7 +155,12 @@ func LoadConfig() (Config, error) {
 		MaxConcurrency:      maxConcurrency,
 		MaxWaiting:          maxWaiting,
 		RequestTimeout:      requestTimeout,
+		HTTPTimeout:         httpTimeout,
 		RouteTTL:            routeTTL,
+		DNSServer:           os.Getenv("PAGELODE_DNS_SERVER"),
+		DNSConcurrency:      dnsConcurrency,
+		DNSTimeout:          dnsTimeout,
+		DNSCacheTTL:         dnsCacheTTL,
 	}, nil
 }
 

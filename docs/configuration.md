@@ -40,7 +40,12 @@ PageLode has two processes: the Go service (`PAGELODE_*` variables) and the brow
 | `PAGELODE_MAX_CONCURRENCY` | `20` | Maximum active extraction requests |
 | `PAGELODE_MAX_WAITING` | `100` | Maximum extraction requests waiting for a slot |
 | `PAGELODE_REQUEST_TIMEOUT` | `90s` | Deadline for a complete extraction |
+| `PAGELODE_HTTP_TIMEOUT` | `30s` | Time limit for one plain HTTP load, including redirects (at most 10). A `429` or `503` with `Retry-After` is retried once after the stated wait, capped at 60 s and skipped when the wait would pass the extraction deadline |
 | `PAGELODE_ROUTE_TTL` | `30m` | Lifetime of a learned hostname route |
+| `PAGELODE_DNS_SERVER` | empty | Resolver for the pre-fetch DNS check, `host` or `host:port` (port 53 by default), such as a local Unbound. Empty uses the system resolver |
+| `PAGELODE_DNS_CONCURRENCY` | `64` | Most DNS checks in flight at once; `0` turns the check off. A host with no A or AAAA records returns `dead` before any fetch; other DNS errors are retried once, then the fetch goes ahead. Resolved addresses and NS records are returned as `dns` in the JSON result |
+| `PAGELODE_DNS_TIMEOUT` | `5s` | Time limit for one DNS check |
+| `PAGELODE_DNS_CACHE_TTL` | `10m` | How long found and not-found DNS answers are cached per host |
 | `PAGELODE_BROWSER_SETTLE_MS` | `2000` | Longest wait for a browser render to go quiet after load, 0–10000 ms; sent as `settle_ms`. Quiet pages return sooner |
 | `PAGELODE_LIGHTPANDA_TIMEOUT_MS` | `10000` | Time limit for the Lightpanda render tried before Chrome on JavaScript shells, 1000–120000 ms; `0` skips Lightpanda and goes straight to Chrome. See [browser routing](browser-routing.md#extraction-waterfall) |
 
