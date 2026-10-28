@@ -61,38 +61,58 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 		return Document{}, fmt.Errorf("http fetch: parse target URL: %w", err)
 	}
 	chain := []string{targetURL}
-	client, err := c.client(parsedTargetURL, session, tlsclient.WithCustomRedirectFunc(func(request *http.Request, via []*http.Request) error {
-		if len(via) >= maxRedirects {
-			return fmt.Errorf("stopped after %d redirects", maxRedirects)
-		}
-		chain = append(chain, request.URL.String())
-		return nil
-	}))
-	if err != nil {
-		return Document{}, err
-	}
-	defer client.CloseIdleConnections()
+	clients := c.clients(parsedTargetURL, session, func(scheme string) tlsclient.HttpClientOption {
+		return tlsclient.WithCustomRedirectFunc(func(request *http.Request, _ []*http.Request) error {
+			if !strings.EqualFold(request.URL.Scheme, scheme) {
+				return http.ErrUseLastResponse
+			}
+			if len(chain) >= maxRedirects {
+				return fmt.Errorf("stopped after %d redirects", maxRedirects)
+			}
+			chain = append(chain, request.URL.String())
+			return nil
+		})
+	})
+	defer clients.CloseIdleConnections()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return Document{}, fmt.Errorf("http fetch: create request: %w", err)
-	}
 	effectiveUserAgent := userAgent
 	if session.UserAgent != "" {
 		effectiveUserAgent = session.UserAgent
 	}
-	request.Header = requestHeaders(effectiveUserAgent, session)
-
-	response, err := client.Do(request)
-	if err != nil {
-		return Document{}, fmt.Errorf("http fetch: request: %w", err)
+	current := parsedTargetURL
+	var response *http.Response
+	for {
+		client, err := clients.get(current.Scheme)
+		if err != nil {
+			return Document{}, err
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, current.String(), nil)
+		if err != nil {
+			return Document{}, fmt.Errorf("http fetch: create request: %w", err)
+		}
+		request.Header = requestHeaders(effectiveUserAgent, session)
+		response, err = client.Do(request)
+		if err != nil {
+			return Document{}, fmt.Errorf("http fetch: request: %w", err)
+		}
+		next, ok := schemeChange(response)
+		if !ok {
+			break
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBytes))
+		_ = response.Body.Close()
+		if len(chain) >= maxRedirects {
+			return Document{}, fmt.Errorf("http fetch: request: Get %q: stopped after %d redirects", next.String(), maxRedirects)
+		}
+		chain = append(chain, next.String())
+		current = next
 	}
 	body, err := readBody(response.Body, response.Header.Get("content-type"))
 	if err != nil {
 		return Document{}, err
 	}
 
-	finalURL := targetURL
+	finalURL := current.String()
 	if response.Request != nil && response.Request.URL != nil {
 		finalURL = response.Request.URL.String()
 	}
@@ -103,10 +123,29 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 	document := responseDocument(ProviderTLS, response.StatusCode, parsedFinalURL, response.Header.Get("content-type"), responseHeaders(response.Header), body)
 	document.Session = Session{
 		UserAgent: effectiveUserAgent,
-		Cookies:   portableCookies(client.GetCookies(parsedFinalURL), parsedFinalURL.Hostname()),
+		Cookies:   portableCookies(clients.jar.Cookies(parsedFinalURL), parsedFinalURL.Hostname()),
 	}
 	document.RedirectChain = chain
 	return document, nil
+}
+
+func schemeChange(response *http.Response) (*url.URL, bool) {
+	switch response.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return nil, false
+	}
+	if response.Request == nil || response.Request.URL == nil {
+		return nil, false
+	}
+	location, err := response.Request.URL.Parse(response.Header.Get("location"))
+	if err != nil || response.Header.Get("location") == "" || strings.EqualFold(location.Scheme, response.Request.URL.Scheme) {
+		return nil, false
+	}
+	if scheme := strings.ToLower(location.Scheme); scheme != "http" && scheme != "https" {
+		return nil, false
+	}
+	return location, true
 }
 
 func readBody(reader io.ReadCloser, contentType string) ([]byte, error) {
@@ -199,11 +238,11 @@ func (c *HTTPClient) Locations(ctx context.Context, targets []string, session Se
 	if err != nil {
 		return nil, fmt.Errorf("http location: parse target URL: %w", err)
 	}
-	client, err := c.client(first, session, tlsclient.WithNotFollowRedirects())
-	if err != nil {
+	clients := c.clients(first, session, func(string) tlsclient.HttpClientOption { return tlsclient.WithNotFollowRedirects() })
+	defer clients.CloseIdleConnections()
+	if _, err := clients.get(first.Scheme); err != nil {
 		return nil, err
 	}
-	defer client.CloseIdleConnections()
 	effectiveUserAgent := userAgent
 	if session.UserAgent != "" {
 		effectiveUserAgent = session.UserAgent
@@ -215,7 +254,7 @@ func (c *HTTPClient) Locations(ctx context.Context, targets []string, session Se
 	for range min(maxConcurrentLocations, len(targets)) {
 		workers.Go(func() {
 			for target := range jobs {
-				if location, err := locate(ctx, client, target, headers.Clone()); err == nil {
+				if location, err := locate(ctx, clients, target, headers.Clone()); err == nil {
 					mu.Lock()
 					resolved[target] = location
 					mu.Unlock()
@@ -231,10 +270,14 @@ func (c *HTTPClient) Locations(ctx context.Context, targets []string, session Se
 	return resolved, nil
 }
 
-func locate(ctx context.Context, client tlsclient.HttpClient, targetURL string, headers http.Header) (string, error) {
+func locate(ctx context.Context, clients *schemeClients, targetURL string, headers http.Header) (string, error) {
 	target, err := url.Parse(targetURL)
 	if err != nil {
 		return "", fmt.Errorf("http location: parse target URL: %w", err)
+	}
+	client, err := clients.get(target.Scheme)
+	if err != nil {
+		return "", err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
@@ -265,7 +308,7 @@ func (c *HTTPClient) Submit(ctx context.Context, form Form, session Session) (Do
 	if err != nil {
 		return Document{}, fmt.Errorf("http submit: parse action: %w", err)
 	}
-	client, err := c.client(action, session, tlsclient.WithNotFollowRedirects())
+	client, err := c.client(action, session, sessionJar(action, session), tlsclient.WithNotFollowRedirects())
 	if err != nil {
 		return Document{}, err
 	}
@@ -316,7 +359,56 @@ func (c *HTTPClient) Submit(ctx context.Context, form Form, session Session) (Do
 	}, nil
 }
 
-func (c *HTTPClient) client(target *url.URL, session Session, extra ...tlsclient.HttpClientOption) (tlsclient.HttpClient, error) {
+type schemeClients struct {
+	jar     tlsclient.CookieJar
+	build   func(scheme string) (tlsclient.HttpClient, error)
+	mu      sync.Mutex
+	clients map[string]tlsclient.HttpClient
+}
+
+func (c *HTTPClient) clients(target *url.URL, session Session, option func(scheme string) tlsclient.HttpClientOption) *schemeClients {
+	jar := sessionJar(target, session)
+	return &schemeClients{
+		jar: jar,
+		build: func(scheme string) (tlsclient.HttpClient, error) {
+			return c.client(target, session, jar, option(scheme))
+		},
+		clients: make(map[string]tlsclient.HttpClient, 2),
+	}
+}
+
+func (s *schemeClients) get(scheme string) (tlsclient.HttpClient, error) {
+	scheme = strings.ToLower(scheme)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if client, ok := s.clients[scheme]; ok {
+		return client, nil
+	}
+	client, err := s.build(scheme)
+	if err != nil {
+		return nil, err
+	}
+	s.clients[scheme] = client
+	return client, nil
+}
+
+func (s *schemeClients) CloseIdleConnections() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, client := range s.clients {
+		client.CloseIdleConnections()
+	}
+}
+
+func sessionJar(target *url.URL, session Session) tlsclient.CookieJar {
+	jar := tlsclient.NewCookieJar()
+	if len(session.Cookies) > 0 {
+		jar.SetCookies(target, requestCookies(session.Cookies))
+	}
+	return jar
+}
+
+func (c *HTTPClient) client(target *url.URL, session Session, jar tlsclient.CookieJar, extra ...tlsclient.HttpClientOption) (tlsclient.HttpClient, error) {
 	profile := profiles.Chrome_150
 	if session.Replayable() {
 		profile = profiles.Chrome_152
@@ -328,7 +420,7 @@ func (c *HTTPClient) client(target *url.URL, session Session, extra ...tlsclient
 	options := append([]tlsclient.HttpClientOption{
 		tlsclient.WithTimeoutMilliseconds(int(timeout.Milliseconds())),
 		tlsclient.WithClientProfile(profile),
-		tlsclient.WithCookieJar(tlsclient.NewCookieJar()),
+		tlsclient.WithCookieJar(jar),
 	}, extra...)
 	proxyURL := c.proxyURL
 	if c.current != nil {
@@ -343,9 +435,6 @@ func (c *HTTPClient) client(target *url.URL, session Session, extra ...tlsclient
 	client, err := tlsclient.NewHttpClient(tlsclient.NewNoopLogger(), options...)
 	if err != nil {
 		return nil, fmt.Errorf("http fetch: create TLS client: %w", err)
-	}
-	if len(session.Cookies) > 0 {
-		client.SetCookies(target, requestCookies(session.Cookies))
 	}
 	return client, nil
 }
