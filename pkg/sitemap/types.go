@@ -24,6 +24,7 @@ type Request struct {
 	Render        string   `json:"render,omitempty"`
 	Explore       bool     `json:"explore,omitempty"`
 	Types         bool     `json:"types,omitempty"`
+	BlockAssets   bool     `json:"blockAssets,omitempty"`
 }
 
 func (r Request) Validate() (Request, error) {

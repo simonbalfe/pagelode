@@ -75,16 +75,17 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	input := struct {
-		URL        string `json:"url"`
-		MaxChars   *int   `json:"maxChars"`
-		Mode       string `json:"mode"`
-		Scroll     int    `json:"scroll"`
-		Engine     string `json:"engine"`
-		WaitFor    string `json:"waitFor"`
-		ImageAlt   bool   `json:"imageAlt"`
-		KeepChrome bool   `json:"keepChrome"`
-		Toggles    bool   `json:"toggles"`
-		Tech       bool   `json:"tech"`
+		URL         string `json:"url"`
+		MaxChars    *int   `json:"maxChars"`
+		Mode        string `json:"mode"`
+		Scroll      int    `json:"scroll"`
+		Engine      string `json:"engine"`
+		WaitFor     string `json:"waitFor"`
+		ImageAlt    bool   `json:"imageAlt"`
+		KeepChrome  bool   `json:"keepChrome"`
+		Toggles     bool   `json:"toggles"`
+		BlockAssets bool   `json:"blockAssets"`
+		Tech        bool   `json:"tech"`
 	}{}
 	if err := decoder.Decode(&input); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -103,6 +104,7 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	options.ImageAlt = input.ImageAlt
 	options.KeepChrome = input.KeepChrome
 	options.Toggles = input.Toggles
+	options.BlockAssets = input.BlockAssets
 	if input.MaxChars != nil {
 		options.MaxCharacters = *input.MaxChars
 	}

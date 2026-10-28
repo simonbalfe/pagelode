@@ -76,7 +76,7 @@ Every decision adds an `evidence` entry (`signal`, `detail`), such as `parked: r
 
 ## API
 
-`POST /check` takes `{"url", "tech", "english", "noRender"}` and returns the report as JSON. It shares the extraction limiter and `PAGELODE_REQUEST_TIMEOUT`: a full queue returns `429` with `Retry-After: 1`, a timeout `408`, and an invalid URL `400`. Every site status, including `dead`, returns `200`.
+`POST /check` takes `{"url", "tech", "english", "noRender", "blockAssets"}` and returns the report as JSON. It shares the extraction limiter and `PAGELODE_REQUEST_TIMEOUT`: a full queue returns `429` with `Retry-After: 1`, a timeout `408`, and an invalid URL `400`. Every site status, including `dead`, returns `200`.
 
 ```sh
 curl -sS http://localhost:8083/check \

@@ -48,6 +48,7 @@ export const renderRequestSchema = z.object({
   explore: exploreSchema.optional(),
   scroll: scrollSchema.optional(),
   block_resources: z.boolean().default(false),
+  block_assets: z.boolean().default(false),
   toggles: z.boolean().default(false),
   profile: optionalField(profileNameSchema),
   identity: optionalField(identityKeySchema),

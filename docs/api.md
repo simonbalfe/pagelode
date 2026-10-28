@@ -47,15 +47,17 @@ PDF responses return their text with `contentType: "pdf"`. Text comes from `pdft
 
 `toggles` (default `false`) skips HTTP, renders in the browser, clicks the page's monthly/annual style switch, and returns each state in `variants`; see [toggle capture](browser-service.md#toggle-capture). Combining it with `engine: "http"` returns `400`.
 
+`blockAssets` (default `false`) makes every browser render of the request skip images, fonts, media, and video hosts, including scrolled and toggled renders; see [asset blocking](browser-service.md#asset-blocking). `/check` and `/map` take the same field. `PAGELODE_BROWSER_BLOCK_ASSETS=true` turns it on for every request.
+
 `tech` (default `false`) adds the `tech` array, detected from the HTML, headers, and cookies the extraction already fetched; it costs no extra request.
 
 The API serves the same operations as the CLI:
 
 | Endpoint | CLI equivalent | Body |
 |---|---|---|
-| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll", "engine", "waitFor", "imageAlt", "keepChrome", "toggles", "tech"}` |
-| `POST /check` | `pagelode check` | `{"url", "tech", "english", "noRender"}` |
-| `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types"}` |
+| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll", "engine", "waitFor", "imageAlt", "keepChrome", "toggles", "blockAssets", "tech"}` |
+| `POST /check` | `pagelode check` | `{"url", "tech", "english", "noRender", "blockAssets"}` |
+| `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types", "blockAssets"}` |
 | `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |
 | `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render", "addresses"}` |
 | `POST /google` | `pagelode google` | `{"query", "aiOverview"}` |

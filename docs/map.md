@@ -93,7 +93,7 @@ curl -sS http://localhost:8083/map \
   -d '{"url":"https://example.com","depth":3,"render":"auto"}'
 ```
 
-`POST /map` takes `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types"}` and returns the same report; `"types": true` adds `pages`.
+`POST /map` takes `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types", "blockAssets"}` and returns the same report; `"types": true` adds `pages`.
 
 ## Benchmark
 

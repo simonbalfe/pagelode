@@ -47,6 +47,7 @@ type run struct {
 }
 
 func (s *Service) Map(ctx context.Context, request Request) (Report, error) {
+	ctx = fetch.WithBlockAssets(ctx, request.BlockAssets)
 	request, err := request.Validate()
 	if err != nil {
 		return Report{}, err

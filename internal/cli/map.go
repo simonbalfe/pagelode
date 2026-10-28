@@ -24,16 +24,17 @@ func (l *stringList) Set(value string) error {
 }
 
 type mapFlags struct {
-	limit      *int
-	duration   *time.Duration
-	subdomains *bool
-	depth      *int
-	render     *string
-	explore    *bool
-	jsonOutput *bool
-	types      *bool
-	include    *stringList
-	exclude    *stringList
+	limit       *int
+	duration    *time.Duration
+	subdomains  *bool
+	depth       *int
+	render      *string
+	explore     *bool
+	blockAssets *bool
+	jsonOutput  *bool
+	types       *bool
+	include     *stringList
+	exclude     *stringList
 }
 
 func defineMapFlags(flags *flag.FlagSet) mapFlags {
@@ -44,6 +45,7 @@ func defineMapFlags(flags *flag.FlagSet) mapFlags {
 	options.depth = flags.Int("depth", 0, "link levels to follow from the start page, 1–5 (default 2; 1 reads only the start page)")
 	options.render = flags.String("render", "never", "load pages in a browser: never, auto (only pages that need JavaScript), or always")
 	options.explore = flags.Bool("explore", false, "scroll and click safe controls on the start page in a browser to reveal more links (needs --render auto or always)")
+	options.blockAssets = flags.Bool("block-assets", false, "skip images, fonts, media, and video embeds when the browser renders pages (PAGELODE_BROWSER_BLOCK_ASSETS=true does this for every render)")
 	options.jsonOutput = flags.Bool("json", false, "print the complete JSON report")
 	flags.BoolVar(options.jsonOutput, "j", false, "print the complete JSON report")
 	options.types = flags.Bool("types", false, "classify the start page's links into page types (about, pricing, contact, products...) and print the best page of each type")
@@ -80,6 +82,7 @@ func (a *application) siteMap(configuration Config, args []string, stdout, stder
 		Render:        *options.render,
 		Explore:       *options.explore,
 		Types:         *options.types,
+		BlockAssets:   *options.blockAssets,
 	})
 	if err != nil {
 		return err

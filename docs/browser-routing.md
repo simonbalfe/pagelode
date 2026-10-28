@@ -181,7 +181,7 @@ flowchart TD
 
 1. **Clearance replay.** When a browser render has stored a clearance for the host, tls-client replays it (provider `replay`). Usable content is returned and `dead` stops the waterfall. Anything else forgets the clearance and continues.
 2. **Remembered route.** When the host has a remembered `patchright` route or matches a protected domain, the browser service runs first. Content is returned if usable, `dead` stops the waterfall, and anything else, including a transport error, goes to CapSolver. The HTTP step never runs. `--toggles` (API `toggles`) starts at Chrome the same way, so the switch can be clicked, but its success is not remembered as the host's route.
-3. **HTTP.** `tls-client` loads the page, following at most 10 redirects within `PAGELODE_HTTP_TIMEOUT`, and the classifier sorts the result. The requested URL and every redirect hop are returned as `redirectChain`. A `429` or `503` that carries `Retry-After` and no anti-bot vendor is loaded once more after the stated wait (seconds or an HTTP date, capped at 60 s); the retry is skipped when the wait would pass the request deadline, and the second response is routed as below.
+3. **HTTP.** `tls-client` loads the page, following at most 10 redirects within `PAGELODE_HTTP_TIMEOUT`, and the classifier sorts the result. The requested URL and every redirect hop are returned as `redirectChain`. A redirect that changes scheme (`http` to `https` or back) continues on a second tls-client that shares the cookie jar, because tls-client caches its transports by `host:443` for both schemes: on one client, `http://sharpist.com` redirecting to `https://sharpist.com/` failed with `protocol negotiated`. A `429` or `503` that carries `Retry-After` and no anti-bot vendor is loaded once more after the stated wait (seconds or an HTTP date, capped at 60 s); the retry is skipped when the wait would pass the request deadline, and the second response is routed as below.
 4. **Usable content.** The result is `accept` and content extraction produced something. For text (`text/*`, JSON, JavaScript, XML, and every `+xml` type such as RSS and Atom feeds), the body must not be blank. For a PDF, the text extracted from it must not be blank; a scanned PDF without a text layer has none. For HTML, `extract.HTML` must return non-blank Markdown. Any other content type is not usable.
 5. **Routing from the HTTP result.**
    - `dead` stops the waterfall.
@@ -283,7 +283,7 @@ How many pages HTTP alone can serve, and what the browser is asked to do with th
 | Server error (5xx) | 49 | 0.5% | Rarely |
 | Other transport errors | 39 | 0.4% | Unknown |
 | Connection refused or reset | 19 | 0.2% | No |
-| HTTP client fails with `protocol negotiated` on HTTP/1.1-only servers | 17 | 0.2% | No; a tls-client bug, `curl` loads these pages |
+| HTTP client fails with `protocol negotiated` | 17 | 0.2% | No; a tls-client transport-cache bug. Same-host `http` to `https` redirects hit it and now switch clients (step 3 above) |
 | Other 4xx | 5 | 0.1% | Rarely |
 
 - **Throughput:** 10,000 URLs in 105 s, 95 URLs/s overall and about 130 URLs/s before the slowest requests; the tail is the 30 s client timeout. HTTP attempt latency: p50 1.06 s, p90 2.9 s, p99 30 s.

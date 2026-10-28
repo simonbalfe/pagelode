@@ -16,10 +16,11 @@ func (s *Server) check(response http.ResponseWriter, request *http.Request) {
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	input := struct {
-		URL      string `json:"url"`
-		Tech     bool   `json:"tech"`
-		English  bool   `json:"english"`
-		NoRender bool   `json:"noRender"`
+		URL         string `json:"url"`
+		Tech        bool   `json:"tech"`
+		English     bool   `json:"english"`
+		NoRender    bool   `json:"noRender"`
+		BlockAssets bool   `json:"blockAssets"`
 	}{}
 	if err := decoder.Decode(&input); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -36,7 +37,7 @@ func (s *Server) check(response http.ResponseWriter, request *http.Request) {
 	started := time.Now()
 	limitErr := s.extractLimiter.Run(ctx, func() error {
 		var err error
-		report, err = site.New(s.extractor).Check(ctx, input.URL, site.Options{Tech: input.Tech, English: input.English, NoRender: input.NoRender})
+		report, err = site.New(s.extractor).Check(ctx, input.URL, site.Options{Tech: input.Tech, English: input.English, NoRender: input.NoRender, BlockAssets: input.BlockAssets})
 		return err
 	})
 	if limitErr != nil {

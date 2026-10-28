@@ -137,6 +137,7 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 	if err != nil {
 		return nil, fmt.Errorf("configure browser service: %w", err)
 	}
+	browserClient.WithBlockAssets(configuration.BrowserBlockAssets)
 	extractLimiter := fetch.NewLimiter(configuration.MaxConcurrency, configuration.MaxWaiting)
 	httpClient := fetch.NewFollowingHTTPClient(identities.ProxyFor).WithTimeout(configuration.HTTPTimeout)
 	capSolverFetcher, captchaTasks, err := capSolver(configuration)
@@ -201,30 +202,32 @@ func capSolver(configuration Config) (fetch.Fetcher, browser.Tasks, error) {
 }
 
 type extractFlags struct {
-	json       *bool
-	maxChars   *int
-	mode       *string
-	scroll     *int
-	engine     *string
-	waitFor    *string
-	imageAlt   *bool
-	keepChrome *bool
-	toggles    *bool
-	tech       *bool
+	json        *bool
+	maxChars    *int
+	mode        *string
+	scroll      *int
+	engine      *string
+	waitFor     *string
+	imageAlt    *bool
+	keepChrome  *bool
+	toggles     *bool
+	blockAssets *bool
+	tech        *bool
 }
 
 func defineExtractFlags(flags *flag.FlagSet) extractFlags {
 	defined := extractFlags{
-		json:       flags.Bool("json", false, "print the complete JSON result"),
-		maxChars:   flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
-		mode:       flags.String("mode", string(fetch.ModeAuto), "content to keep: auto (whole cleaned page, article if cleaning lost it), article (main article only), or full (whole cleaned page)"),
-		scroll:     flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
-		engine:     flags.String("engine", string(fetch.EngineAuto), "loader to use: auto (HTTP first, browser when needed), http (never render), or browser (always render)"),
-		waitFor:    flags.String("wait-for", "", "CSS selector the browser waits for (up to 10 s) before reading a rendered page"),
-		imageAlt:   flags.Bool("image-alt", false, "keep image alt text inline as [img: alt] instead of Markdown images"),
-		keepChrome: flags.Bool("keep-chrome", false, "keep header, navigation, and footer text in trailing ## Header and ## Footer sections"),
-		toggles:    flags.Bool("toggles", false, "render in the browser, click monthly/annual style switches, and return each state as a variant"),
-		tech:       flags.Bool("tech", false, "add a tech array of detected technologies (CDN, CMS, analytics, chat, consent, ecommerce, booking, video, anti-bot) to the JSON result (implies --json)"),
+		json:        flags.Bool("json", false, "print the complete JSON result"),
+		maxChars:    flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
+		mode:        flags.String("mode", string(fetch.ModeAuto), "content to keep: auto (whole cleaned page, article if cleaning lost it), article (main article only), or full (whole cleaned page)"),
+		scroll:      flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
+		engine:      flags.String("engine", string(fetch.EngineAuto), "loader to use: auto (HTTP first, browser when needed), http (never render), or browser (always render)"),
+		waitFor:     flags.String("wait-for", "", "CSS selector the browser waits for (up to 10 s) before reading a rendered page"),
+		imageAlt:    flags.Bool("image-alt", false, "keep image alt text inline as [img: alt] instead of Markdown images"),
+		keepChrome:  flags.Bool("keep-chrome", false, "keep header, navigation, and footer text in trailing ## Header and ## Footer sections"),
+		toggles:     flags.Bool("toggles", false, "render in the browser, click monthly/annual style switches, and return each state as a variant"),
+		blockAssets: flags.Bool("block-assets", false, "skip images, fonts, media, and video embeds when the browser renders the page (PAGELODE_BROWSER_BLOCK_ASSETS=true does this for every render)"),
+		tech:        flags.Bool("tech", false, "add a tech array of detected technologies (CDN, CMS, analytics, chat, consent, ecommerce, booking, video, anti-bot) to the JSON result (implies --json)"),
 	}
 	flags.BoolVar(defined.json, "j", false, "print the complete JSON result")
 	return defined
@@ -246,7 +249,7 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	options := fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll, Engine: fetch.Engine(*defined.engine), WaitFor: *defined.waitFor, ImageAlt: *defined.imageAlt, KeepChrome: *defined.keepChrome, Toggles: *defined.toggles}
+	options := fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll, Engine: fetch.Engine(*defined.engine), WaitFor: *defined.waitFor, ImageAlt: *defined.imageAlt, KeepChrome: *defined.keepChrome, Toggles: *defined.toggles, BlockAssets: *defined.blockAssets}
 	result, err := a.extractor.Extract(ctx, flags.Arg(0), options)
 	if err != nil {
 		return err

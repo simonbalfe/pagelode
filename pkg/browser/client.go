@@ -33,11 +33,12 @@ const (
 )
 
 type Client struct {
-	nodes      []*node
-	token      string
-	settle     time.Duration
-	identities *Identities
-	http       *http.Client
+	nodes       []*node
+	token       string
+	settle      time.Duration
+	identities  *Identities
+	http        *http.Client
+	blockAssets bool
 
 	nextSession atomic.Uint64
 
@@ -113,6 +114,11 @@ func New(baseURLs []string, token string, settle time.Duration, nodeSlots int, l
 		http:       &http.Client{},
 		sessions:   make(map[string]openSession),
 	}, nil
+}
+
+func (c *Client) WithBlockAssets(enabled bool) *Client {
+	c.blockAssets = enabled
+	return c
 }
 
 func (c *Client) Fetch(ctx context.Context, targetURL string, session fetch.Session) (fetch.Document, error) {
@@ -200,6 +206,7 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 		Cookies:         session.Cookies,
 		SettleChallenge: true,
 		BlockResources:  capture == nil && explore == nil,
+		BlockAssets:     c.blockAssets || fetch.BlockAssetsFrom(ctx),
 		Explore:         explore,
 		Toggles:         fetch.TogglesFrom(ctx),
 	}
@@ -465,6 +472,7 @@ type renderRequest struct {
 	Toggles         bool            `json:"toggles,omitempty"`
 	SettleChallenge bool            `json:"settle_challenge"`
 	BlockResources  bool            `json:"block_resources,omitempty"`
+	BlockAssets     bool            `json:"block_assets,omitempty"`
 	Capture         *captureRequest `json:"capture,omitempty"`
 	Explore         *exploreRequest `json:"explore,omitempty"`
 	Scroll          *scrollRequest  `json:"scroll,omitempty"`

@@ -68,9 +68,10 @@ type Report struct {
 }
 
 type Options struct {
-	Tech     bool
-	English  bool
-	NoRender bool
+	Tech        bool
+	English     bool
+	NoRender    bool
+	BlockAssets bool
 }
 
 type Checker struct {
@@ -102,6 +103,7 @@ type run struct {
 }
 
 func (c *Checker) Check(ctx context.Context, input string, options Options) (Report, error) {
+	ctx = fetch.WithBlockAssets(ctx, options.BlockAssets)
 	host, start, err := normalizeInput(input)
 	if err != nil {
 		return Report{}, err

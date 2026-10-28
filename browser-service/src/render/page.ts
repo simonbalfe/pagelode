@@ -12,6 +12,12 @@ import type { RenderRequest, RenderResult } from "./schema.ts";
 import { captureToggles } from "./toggles.ts";
 
 const blockedResourceTypes: Record<string, true> = { image: true, media: true, font: true };
+const videoHosts = [
+  "youtube.com", "youtube-nocookie.com", "youtu.be", "ytimg.com", "googlevideo.com",
+  "vimeo.com", "vimeocdn.com", "wistia.com", "wistia.net", "vidyard.com", "brightcove.com", "brightcove.net",
+  "jwplayer.com", "jwpcdn.com", "jwplatform.com", "dailymotion.com", "dmcdn.net", "loom.com", "twitch.tv",
+  "streamable.com", "mux.com", "videodelivery.net", "cloudflarestream.com", "sproutvideo.com", "vzaar.com",
+];
 const scrollDeadlineReserveMs = 2_000;
 const maxInlinedFrames = 10;
 
@@ -43,9 +49,12 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
       documentHeaders = response.headers();
       documentRequest = response.request();
     });
-    if (input.block_resources) {
+    if (input.block_resources || input.block_assets) {
+      const blockVideo = input.block_assets && !videoHost(input.url);
       await page.route("**/*", (route) => {
-        const settled = blockedResourceTypes[route.request().resourceType()] ? route.abort() : route.continue();
+        const request = route.request();
+        const blocked = blockedResourceTypes[request.resourceType()] === true || blockVideo && !(request.isNavigationRequest() && request.frame() === page.mainFrame()) && videoHost(request.url());
+        const settled = blocked ? route.abort() : route.continue();
         settled.catch(() => undefined);
       });
     }
@@ -90,6 +99,12 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
     signal.removeEventListener("abort", closePage);
     await page.close();
   }
+}
+
+function videoHost(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const hostname = new URL(url).hostname;
+  return videoHosts.some((host) => hostname === host || hostname.endsWith(`.${host}`));
 }
 
 async function contentWithFrames(page: Page): Promise<string> {

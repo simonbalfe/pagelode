@@ -113,6 +113,8 @@ Errors always look like `{"error":{"code","message"}}`.
 | `explore` | none | `{max_clicks}` (0 to 50, default 10) scrolls the page and clicks safe controls after the load; see [Exploring a page](#exploring-a-page) |
 | `scroll` | none | `{max_steps, step_wait_ms}` scrolls the page after the load and settle so lazily loaded sections appear in `html`. `max_steps` 1 to 50 (default 12); `step_wait_ms` 100 to 5,000 (default 500). It first waits up to 4 s for the page height to settle and clears scroll locks (`overflow`, `height`, and `position` on `html` and `body`, which consent dialogs set to freeze the page), then scrolls in steps of 0.9 viewport heights. It stops after two steps with no growth and no movement, 2 s before `timeout_ms`, or when a challenge remains. Unlike `explore`, it never clicks |
 | `toggles` | `false` | Click the page's monthly/annual style switch and return the HTML of each state in `variants`; see [Toggle capture](#toggle-capture) |
+| `block_resources` | `false` | Abort image, font, and media requests; see [Asset blocking](#asset-blocking) |
+| `block_assets` | `false` | Abort image, font, and media requests and every request to a video host; see [Asset blocking](#asset-blocking) |
 | `profile` | none | Render inside a saved login profile |
 | `identity` | derived | Which warm browser identity to use (see below) |
 
@@ -140,6 +142,25 @@ Each render runs `lightpanda fetch --json --dump html` as its own process and ex
 - **Binary.** `BROWSER_SERVICE_LIGHTPANDA_PATH`, `lightpanda` on `PATH` by default. The Docker image installs it at `/usr/local/bin/lightpanda` with a pinned checksum; `make setup` downloads it to `bin/lightpanda` and `make run-browser` points the service at it. Telemetry is disabled.
 
 Go always sends `settle_ms` (from `PAGELODE_BROWSER_SETTLE_MS`) and its capture limits (`fetch.MaxCapture*`: 200 requests, 256 KiB, 2 MiB). Anonymous Go Chrome renders also send an `identity` key and a concrete `proxy_url`; Lightpanda renders send the identity's `proxy_url` only.
+
+### Asset blocking
+
+Both switches route every request of the page through Patchright and abort the ones they match; documents, scripts, stylesheets, XHR, and fetch requests always load (`src/render/page.ts`).
+
+- `block_resources` aborts `image`, `font`, and `media` requests. Go sends it on every plain Chrome render (not on captured or explored ones), so it is the default for `extract`, `check`, and `map --render`.
+- `block_assets` aborts the same types plus every request to a video host: `youtube.com`, `youtube-nocookie.com`, `youtu.be`, `ytimg.com`, `googlevideo.com`, `vimeo.com`, `vimeocdn.com`, `wistia.com`, `wistia.net`, `vidyard.com`, `brightcove.com`/`.net`, `jwplayer.com`, `jwpcdn.com`, `jwplatform.com`, `dailymotion.com`, `dmcdn.net`, `loom.com`, `twitch.tv`, `streamable.com`, `mux.com`, `videodelivery.net`, `cloudflarestream.com`, `sproutvideo.com`, and `vzaar.com`, and their subdomains. A main-frame navigation is never aborted, and video hosts are left alone when the requested URL is itself on one. It applies to captured, explored, scrolled, and toggled renders too, so captured `traffic` then lists the aborted requests as failed.
+
+Go sends `block_assets` on every Chrome render when `PAGELODE_BROWSER_BLOCK_ASSETS=true` (`browser.Client.WithBlockAssets`), or for one request with `--block-assets` / `blockAssets` on `extract`, `check`, and `map` (`fetch.WithBlockAssets` on the render context). It is off by default. Lightpanda renders never carry it.
+
+Measured on 28 October 2026 with headless Chromium, `domcontentloaded` plus 4 s:
+
+| Page | No blocking | `block_resources` | `block_assets` |
+|---|---|---|---|
+| `https://www.sharpist.com` | 76 requests, 1,460 KB | 30 requests, 826 KB | 30 requests, 827 KB |
+| `https://www.gong.io/` | 152 requests, 4,623 KB | 120 requests, 3,625 KB | 120 requests, 3,473 KB |
+| `https://www.chilipiper.com/` | 162 requests, 2,708 KB | 110 requests, 2,269 KB | 111 requests, 2,268 KB |
+
+The rendered HTML was the same size in each mode. Over the default `block_resources`, `block_assets` saves only what video embeds load, so it matters most on captured and explored renders, which otherwise block nothing: a `capture` render of `https://www.gong.io/` completed 119 requests without it and 96 with it, with 50 aborted.
 
 ### Waiting for the page
 

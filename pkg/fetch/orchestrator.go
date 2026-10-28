@@ -64,6 +64,20 @@ func WaitForFrom(ctx context.Context) string {
 	return selector
 }
 
+type blockAssetsKey struct{}
+
+func WithBlockAssets(ctx context.Context, enabled bool) context.Context {
+	if !enabled {
+		return ctx
+	}
+	return context.WithValue(ctx, blockAssetsKey{}, true)
+}
+
+func BlockAssetsFrom(ctx context.Context) bool {
+	enabled, _ := ctx.Value(blockAssetsKey{}).(bool)
+	return enabled
+}
+
 type Engine string
 
 const (
@@ -92,6 +106,7 @@ type Options struct {
 	ImageAlt      bool
 	KeepChrome    bool
 	Toggles       bool
+	BlockAssets   bool
 }
 
 func DefaultOptions() Options {
@@ -192,6 +207,7 @@ func (s *Service) checkDNS(ctx context.Context, state *runState) (Result, bool) 
 }
 
 func (s *Service) Extract(ctx context.Context, input string, options Options) (Result, error) {
+	ctx = WithBlockAssets(ctx, options.BlockAssets)
 	state, err := newRunState(input, options)
 	if err != nil {
 		return Result{}, err

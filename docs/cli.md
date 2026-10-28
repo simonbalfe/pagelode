@@ -59,6 +59,7 @@ Loads one page through the waterfall and prints clean Markdown. `pagelode <URL>`
 | `--image-alt` | off | Write each image that has alt text as `[img: alt]` inline instead of a Markdown image |
 | `--keep-chrome` | off | Append the page header and navigation text as `## Header` and the footer text as `## Footer` after the content, pieces joined with ` \| `, instead of dropping them. The sections are added after `--max-chars` truncation, so a long page keeps them, and contacts they hold are not repeated under `## Contacts outside the main content` |
 | `--toggles` | off | Skip HTTP and render in the browser, click the page's monthly/annual style switch, and return each state as a variant (`label`, `content`); see [toggle capture](browser-service.md#toggle-capture). The text output prints each variant under `## Variant: <label>`. Toggled renders are not remembered as the host's route. Rejected with `--engine http` |
+| `--block-assets` | off | When the page is rendered in the browser, skip images, fonts, media, and requests to video hosts (YouTube, Vimeo, Wistia, and others) for every render, including scrolled and toggled ones. Scripts, stylesheets, and data requests still load. `PAGELODE_BROWSER_BLOCK_ASSETS=true` turns it on for every command; see [asset blocking](browser-service.md#asset-blocking) |
 | `--tech` | off | Add a `tech` array of detected technologies (`name`, `category`, `confidence`, `evidence`) to the JSON result; implies `--json`. See [technology detection](check.md#technology-detection) |
 
 ### `pagelode extract batch`
@@ -88,6 +89,7 @@ Lists the page URLs of one site, one per line. See [site mapping](map.md) for cr
 | `--depth` | `2` | Link levels to follow from the start page, 1–5 |
 | `--render` | `never` | `never`, `auto`, or `always`: when pages load in the browser service |
 | `--explore` | off | Scroll and click safe controls on the start page to reveal links; needs `--render auto` or `always` |
+| `--block-assets` | off | Skip images, fonts, media, and video hosts in browser renders, including `--explore`; see [asset blocking](browser-service.md#asset-blocking) |
 | `--types` | off | Pick the best `about`, `team`, `products_services`, `contact`, `pricing`, `careers`, and other typed pages from the start page's links, falling back to sitemap URLs. Prints `type<TAB>url` lines instead of the URL list; with `--json` the report gains `pages`. See [page types](map.md#page-types) |
 | `--json`, `-j` | off | Print the report: each URL with its `source` (`sitemap`, `page`, `link`, `rendered`, or `explore`) and `lastModified`, plus `endpoints`, `templates`, crawl counts, and warnings |
 
@@ -112,6 +114,7 @@ Triages one domain: whether it is live, dead, parked, a placeholder, blocked by 
 | `--tech` | off | Also detect the technologies the home page uses: CMS, CDN, analytics, chat, cookie consent, ecommerce, buy-now-pay-later, booking, video, captcha, and anti-bot |
 | `--english` | off | When a live site is not in English, look for its English version through `hreflang` links and `/en/`, and report `englishUrl` |
 | `--no-render` | off | Never load the site in the browser service. JavaScript rendering stays unknown when the plain page looks like a shell |
+| `--block-assets` | off | Skip images, fonts, media, and video hosts when the site is rendered; see [asset blocking](browser-service.md#asset-blocking) |
 | `--json`, `-j` | off | Print the full report with every evidence entry |
 
 ```sh

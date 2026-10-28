@@ -13,18 +13,20 @@ import (
 )
 
 type checkFlags struct {
-	json     *bool
-	tech     *bool
-	english  *bool
-	noRender *bool
+	json        *bool
+	tech        *bool
+	english     *bool
+	noRender    *bool
+	blockAssets *bool
 }
 
 func defineCheckFlags(flags *flag.FlagSet) checkFlags {
 	defined := checkFlags{
-		json:     flags.Bool("json", false, "print the complete JSON report"),
-		tech:     flags.Bool("tech", false, "detect the technologies the home page uses (CMS, CDN, chat, consent, ecommerce, booking, video, anti-bot)"),
-		english:  flags.Bool("english", false, "when the site is not in English, look for its English version"),
-		noRender: flags.Bool("no-render", false, "never load the site in the browser service; JavaScript rendering stays unknown"),
+		json:        flags.Bool("json", false, "print the complete JSON report"),
+		tech:        flags.Bool("tech", false, "detect the technologies the home page uses (CMS, CDN, chat, consent, ecommerce, booking, video, anti-bot)"),
+		english:     flags.Bool("english", false, "when the site is not in English, look for its English version"),
+		noRender:    flags.Bool("no-render", false, "never load the site in the browser service; JavaScript rendering stays unknown"),
+		blockAssets: flags.Bool("block-assets", false, "skip images, fonts, media, and video embeds when the browser renders the site (PAGELODE_BROWSER_BLOCK_ASSETS=true does this for every render)"),
 	}
 	flags.BoolVar(defined.json, "j", false, "print the complete JSON report")
 	return defined
@@ -44,7 +46,7 @@ func (a *application) check(configuration Config, args []string, stdout, stderr 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	report, err := site.New(a.extractor).Check(ctx, flags.Arg(0), site.Options{Tech: *defined.tech, English: *defined.english, NoRender: *defined.noRender})
+	report, err := site.New(a.extractor).Check(ctx, flags.Arg(0), site.Options{Tech: *defined.tech, English: *defined.english, NoRender: *defined.noRender, BlockAssets: *defined.blockAssets})
 	if err != nil {
 		return err
 	}

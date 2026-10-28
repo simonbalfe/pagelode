@@ -20,6 +20,7 @@ type Config struct {
 	BrowserSettle       time.Duration
 	BrowserIdentities   int
 	BrowserNodeSlots    int
+	BrowserBlockAssets  bool
 	LightpandaNodeSlots int
 	LightpandaTimeout   time.Duration
 	CapSolverAPIKey     string
@@ -62,6 +63,10 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 	browserNodeSlots, err := integer("PAGELODE_BROWSER_NODE_SLOTS", 16, 1)
+	if err != nil {
+		return Config{}, err
+	}
+	browserBlockAssets, err := boolean("PAGELODE_BROWSER_BLOCK_ASSETS", false)
 	if err != nil {
 		return Config{}, err
 	}
@@ -143,6 +148,7 @@ func LoadConfig() (Config, error) {
 		BrowserSettle:       time.Duration(settleMS) * time.Millisecond,
 		BrowserIdentities:   browserIdentities,
 		BrowserNodeSlots:    browserNodeSlots,
+		BrowserBlockAssets:  browserBlockAssets,
 		LightpandaNodeSlots: lightpandaNodeSlots,
 		LightpandaTimeout:   time.Duration(lightpandaMS) * time.Millisecond,
 		CapSolverAPIKey:     os.Getenv("CAPSOLVER_API_KEY"),
@@ -202,6 +208,14 @@ func value(name string, fallback string) string {
 		return current
 	}
 	return fallback
+}
+
+func boolean(name string, fallback bool) (bool, error) {
+	parsed, err := strconv.ParseBool(value(name, strconv.FormatBool(fallback)))
+	if err != nil {
+		return false, fmt.Errorf("config: %s must be true or false", name)
+	}
+	return parsed, nil
 }
 
 func domains(raw string) []string {
