@@ -159,6 +159,9 @@ func (c *crawler) fetch(ctx context.Context, target crawlTarget) crawled {
 func (c *crawler) consume(result crawled, expand bool, next *[]crawlTarget, scripts *[]string) {
 	r := c.run
 	document, target := result.document, result.target
+	if r.request.Types && result.err == nil {
+		r.markDead(target.url, document)
+	}
 	if result.err != nil || document.StatusCode >= 400 {
 		if target.depth == 0 {
 			r.warn("start page could not be loaded")
@@ -193,6 +196,9 @@ func (c *crawler) consume(result crawled, expand bool, next *[]crawlTarget, scri
 	}
 	if document.Type != fetch.ContentHTML {
 		return
+	}
+	if target.depth == 0 && r.request.Types {
+		r.startHTML, r.startURL = document.HTML, finalURL
 	}
 
 	duplicate := false

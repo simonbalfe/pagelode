@@ -41,6 +41,9 @@ type run struct {
 	endpointSeen map[string]bool
 	report       Report
 	pageRead     bool
+	startHTML    string
+	startURL     string
+	dead         map[string]bool
 }
 
 func (s *Service) Map(ctx context.Context, request Request) (Report, error) {
@@ -63,6 +66,8 @@ func (s *Service) Map(ctx context.Context, request Request) (Report, error) {
 		seen:         map[string]bool{},
 		endpointSeen: map[string]bool{},
 		report:       Report{URL: request.URL, Outcome: "ok", URLs: []Entry{}},
+		startURL:     request.URL,
+		dead:         map[string]bool{},
 	}
 
 	origin := url.URL{Scheme: start.Scheme, Host: start.Host}
@@ -115,6 +120,10 @@ func (s *Service) Map(ctx context.Context, request Request) (Report, error) {
 		if err := s.crawl(deadline, current, request.URL, rules); err != nil {
 			return Report{}, err
 		}
+	} else if request.Types && deadline.Err() == nil {
+		if err := s.readStart(deadline, current); err != nil {
+			return Report{}, err
+		}
 	}
 
 	if ctx.Err() != nil {
@@ -129,6 +138,9 @@ func (s *Service) Map(ctx context.Context, request Request) (Report, error) {
 	}
 	current.report.Summary.URLsFound = len(current.report.URLs)
 	current.report.Templates = templatesOf(current.report.URLs)
+	if request.Types {
+		current.report.Pages = current.classify()
+	}
 	current.report.Summary.DurationMS = time.Since(started).Milliseconds()
 	return current.report, nil
 }

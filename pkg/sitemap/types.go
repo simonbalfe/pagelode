@@ -23,6 +23,7 @@ type Request struct {
 	Depth         int      `json:"depth,omitempty"`
 	Render        string   `json:"render,omitempty"`
 	Explore       bool     `json:"explore,omitempty"`
+	Types         bool     `json:"types,omitempty"`
 }
 
 func (r Request) Validate() (Request, error) {
@@ -87,6 +88,7 @@ type Report struct {
 	Warnings  []string   `json:"warnings,omitempty"`
 	Endpoints []string   `json:"endpoints,omitempty"`
 	Templates []Template `json:"templates,omitempty"`
+	Pages     []Page     `json:"pages,omitzero"`
 }
 
 type Entry struct {
