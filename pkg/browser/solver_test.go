@@ -22,10 +22,16 @@ const (
 type renderer struct {
 	documents []fetch.Document
 	sessions  []fetch.Session
+	answers   []*Answer
 }
 
-func (r *renderer) Fetch(_ context.Context, _ string, session fetch.Session) (fetch.Document, error) {
+func (r *renderer) Fetch(ctx context.Context, _ string, session fetch.Session) (fetch.Document, error) {
 	r.sessions = append(r.sessions, session)
+	if answer, ok := answerFrom(ctx); ok {
+		r.answers = append(r.answers, &answer)
+	} else {
+		r.answers = append(r.answers, nil)
+	}
 	document := r.documents[0]
 	if len(r.documents) > 1 {
 		r.documents = r.documents[1:]
@@ -40,7 +46,14 @@ func (r *renderer) Capture(ctx context.Context, target string, session fetch.Ses
 type tasks struct {
 	recaptcha RecaptchaTask
 	datadome  DataDomeTask
+	widget    WidgetTask
 	calls     int
+}
+
+func (t *tasks) Widget(_ context.Context, task WidgetTask) (string, error) {
+	t.calls++
+	t.widget = task
+	return "widget-token", nil
 }
 
 func (t *tasks) Recaptcha(_ context.Context, task RecaptchaTask) (string, error) {
@@ -67,6 +80,52 @@ func (s *submitter) Submit(_ context.Context, form fetch.Form, session fetch.Ses
 
 func browserSession() fetch.Session {
 	return fetch.Session{UserAgent: "Chrome", ProxyURL: proxyURL, Cookies: []fetch.Cookie{{Name: "__Secure-ENID", Value: "browser"}}}
+}
+
+func TestWidgetGateIsSolvedAndAnswerInjectedOnRerender(t *testing.T) {
+	t.Parallel()
+
+	gate := "https://shop.example/verify"
+	results := &renderer{documents: []fetch.Document{
+		{FinalURL: gate, Challenge: &fetch.Challenge{Vendor: fetch.ChallengeRecaptcha, SiteKey: "site-key", Version: "v3", Enterprise: true}},
+		{FinalURL: "https://shop.example/", HTML: "<html>content</html>"},
+	}}
+	solver := &tasks{}
+	document, err := NewSolver(results, solver, &submitter{}).Fetch(context.Background(), gate, fetch.Session{})
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if document.FinalURL != "https://shop.example/" {
+		t.Errorf("FinalURL = %q, want the page after the answer", document.FinalURL)
+	}
+	want := WidgetTask{Vendor: fetch.ChallengeRecaptcha, Version: "v3", Enterprise: true, WebsiteURL: gate, WebsiteKey: "site-key"}
+	if solver.widget != want {
+		t.Errorf("widget task = %+v, want %+v", solver.widget, want)
+	}
+	if len(results.answers) != 2 || results.answers[0] != nil || results.answers[1] == nil || *results.answers[1] != (Answer{Vendor: fetch.ChallengeRecaptcha, Token: "widget-token"}) {
+		t.Errorf("answers = %v, want none on the first render and the solved token on the second", results.answers)
+	}
+}
+
+func TestWidgetTaskType(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		task WidgetTask
+		want string
+	}{
+		{WidgetTask{Vendor: fetch.ChallengeTurnstile}, "AntiTurnstileTaskProxyLess"},
+		{WidgetTask{Vendor: fetch.ChallengeRecaptcha, Version: "v2"}, "ReCaptchaV2TaskProxyLess"},
+		{WidgetTask{Vendor: fetch.ChallengeRecaptcha, Version: "v3", Enterprise: true}, "ReCaptchaV3EnterpriseTaskProxyLess"},
+	} {
+		got, err := widgetTaskType(test.task)
+		if err != nil || got != test.want {
+			t.Errorf("widgetTaskType(%+v) = %q, %v; want %q", test.task, got, err, test.want)
+		}
+	}
+	if _, err := widgetTaskType(WidgetTask{Vendor: fetch.ChallengeHCaptcha}); err == nil {
+		t.Error("widgetTaskType(hcaptcha) error = nil, want unsupported")
+	}
 }
 
 func TestGoogleSorryIsSolvedOverHTTPAndRendered(t *testing.T) {

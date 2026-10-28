@@ -11,7 +11,7 @@ const environmentSchema = z.object({
   BROWSER_SERVICE_CONCURRENCY: z.coerce.number().int().min(1).default(16),
   BROWSER_SERVICE_MAX_WAITING: z.coerce.number().int().min(0).default(100),
   BROWSER_SERVICE_MAX_SESSIONS: z.coerce.number().int().min(0).default(4),
-  BROWSER_SERVICE_HEADLESS: flag.default(false),
+  BROWSER_SERVICE_HEADLESS: flag.default(true),
   BROWSER_SERVICE_CHANNEL: z.string().optional(),
   BROWSER_SERVICE_EXECUTABLE_PATH: z.string().default(""),
   BROWSER_SERVICE_CHROME_ARGS: z.string().default(""),

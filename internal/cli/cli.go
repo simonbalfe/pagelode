@@ -154,15 +154,15 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 		emailFinder:    emails.New(emailLoader, extractLimiter, configuration.MaxConcurrency),
 		discoverer:     discovery.New(renderer).WithProxy(configuration.ProxyURL != ""),
 		google:         google.New(googleCookies, browser.NewOneOff(browserClient, captchaTasks, httpClient), httpClient, extractLimiter),
-		extractor:      extractor(configuration, httpClient, lightpanda, renderer, capSolverFetcher, routes, clearances),
+		extractor:      extractor(configuration, httpClient, fetch.NewPlainClient(identities.ProxyFor), lightpanda, renderer, capSolverFetcher, routes, clearances),
 		extractLimiter: extractLimiter,
 		routes:         routes,
 		store:          persistence,
 	}, nil
 }
 
-func extractor(configuration Config, httpClient fetch.Fetcher, lightpanda fetch.Fetcher, renderer fetch.Fetcher, capSolverFetcher fetch.Fetcher, routes *fetch.Routes, clearances *fetch.Clearances) *fetch.Service {
-	service := fetch.NewService(httpClient, lightpanda, renderer, capSolverFetcher, routes, clearances)
+func extractor(configuration Config, httpClient fetch.Fetcher, plainClient fetch.Fetcher, lightpanda fetch.Fetcher, renderer fetch.Fetcher, capSolverFetcher fetch.Fetcher, routes *fetch.Routes, clearances *fetch.Clearances) *fetch.Service {
+	service := fetch.NewService(httpClient, plainClient, lightpanda, renderer, capSolverFetcher, routes, clearances)
 	if configuration.DNSConcurrency == 0 {
 		return service
 	}
@@ -205,6 +205,8 @@ type extractFlags struct {
 	maxChars   *int
 	mode       *string
 	scroll     *int
+	engine     *string
+	waitFor    *string
 	imageAlt   *bool
 	keepChrome *bool
 	toggles    *bool
@@ -217,6 +219,8 @@ func defineExtractFlags(flags *flag.FlagSet) extractFlags {
 		maxChars:   flags.Int("max-chars", fetch.DefaultMaxCharacters, "maximum Markdown characters to return (0 returns the whole page)"),
 		mode:       flags.String("mode", string(fetch.ModeAuto), "content to keep: auto (whole cleaned page, article if cleaning lost it), article (main article only), or full (whole cleaned page)"),
 		scroll:     flags.Int("scroll", 0, "scroll the page up to this many screens in the browser to load lazy content (0 disables, at most 50)"),
+		engine:     flags.String("engine", string(fetch.EngineAuto), "loader to use: auto (HTTP first, browser when needed), http (never render), or browser (always render)"),
+		waitFor:    flags.String("wait-for", "", "CSS selector the browser waits for (up to 10 s) before reading a rendered page"),
 		imageAlt:   flags.Bool("image-alt", false, "keep image alt text inline as [img: alt] instead of Markdown images"),
 		keepChrome: flags.Bool("keep-chrome", false, "keep header, navigation, and footer text in trailing ## Header and ## Footer sections"),
 		toggles:    flags.Bool("toggles", false, "render in the browser, click monthly/annual style switches, and return each state as a variant"),
@@ -242,7 +246,7 @@ func (a *application) extract(configuration Config, args []string, stdout io.Wri
 
 	ctx, cancel := context.WithTimeout(context.Background(), configuration.RequestTimeout)
 	defer cancel()
-	options := fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll, ImageAlt: *defined.imageAlt, KeepChrome: *defined.keepChrome, Toggles: *defined.toggles}
+	options := fetch.Options{MaxCharacters: *defined.maxChars, Mode: fetch.Mode(*defined.mode), Scroll: *defined.scroll, Engine: fetch.Engine(*defined.engine), WaitFor: *defined.waitFor, ImageAlt: *defined.imageAlt, KeepChrome: *defined.keepChrome, Toggles: *defined.toggles}
 	result, err := a.extractor.Extract(ctx, flags.Arg(0), options)
 	if err != nil {
 		return err

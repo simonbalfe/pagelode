@@ -35,9 +35,17 @@ The `/extract` response contains:
 
 `scroll` is the number of screens (0 to 50, default 0) the browser scrolls before extraction so lazily loaded sections appear. It only affects pages rendered in the browser. A value outside the range returns `400`.
 
-`imageAlt` (default `false`) writes each image that has alt text as `[img: alt]` inline. `keepChrome` (default `false`) appends the page header and navigation text as `## Header` and the footer text as `## Footer` instead of dropping them, after `maxChars` truncation. Both apply to `content` and every variant.
+`engine` is `auto` (default: HTTP first, browser when needed), `http` (never render; a page that needs the browser returns `outcome: "needs_browser"`), or `browser` (always render, skipping HTTP). An unknown value returns `400`.
 
-`toggles` (default `false`) skips HTTP, renders in the browser, clicks the page's monthly/annual style switch, and returns each state in `variants`; see [toggle capture](browser-service.md#toggle-capture).
+`waitFor` is a CSS selector (at most 500 characters) the browser waits up to 10 s for before reading a rendered page, for example `"a[href^='tel:'],a[href^='mailto:']"` on directories that load contacts late. It only affects pages rendered in the browser.
+
+When the browser-like HTTP request gets HTTP 403, 429, or 503, PageLode retries once with a plain HTTP/1.1 client (`provider: "plain"`) before rendering, because some sites block clients that imitate Chrome but serve plain ones.
+
+PDF responses return their text with `contentType: "pdf"`. Text comes from `pdftotext` (poppler-utils), which must be on `PATH`; the Docker image installs it. A PDF with no text layer returns `outcome: "scanned_pdf"`.
+
+`imageAlt` (default `false`) writes each image that has alt text as `[img: alt]` inline. `keepChrome` (default `false`) appends the page header and navigation text as `## Header` and the footer text as `## Footer` instead of dropping them, after `maxChars` truncation. Both apply to `content` and every variant. Contacts already present in the kept header or footer are not repeated under `## Contacts outside the main content`.
+
+`toggles` (default `false`) skips HTTP, renders in the browser, clicks the page's monthly/annual style switch, and returns each state in `variants`; see [toggle capture](browser-service.md#toggle-capture). Combining it with `engine: "http"` returns `400`.
 
 `tech` (default `false`) adds the `tech` array, detected from the HTML, headers, and cookies the extraction already fetched; it costs no extra request.
 
@@ -45,7 +53,7 @@ The API serves the same operations as the CLI:
 
 | Endpoint | CLI equivalent | Body |
 |---|---|---|
-| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll", "imageAlt", "keepChrome", "toggles", "tech"}` |
+| `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll", "engine", "waitFor", "imageAlt", "keepChrome", "toggles", "tech"}` |
 | `POST /check` | `pagelode check` | `{"url", "tech", "english", "noRender"}` |
 | `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types"}` |
 | `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |

@@ -8,6 +8,7 @@ const (
 	ProviderPatchright Provider = "patchright"
 	ProviderCapSolver  Provider = "capsolver"
 	ProviderReplay     Provider = "replay"
+	ProviderPlain      Provider = "plain"
 )
 
 type ContentType string
@@ -48,6 +49,7 @@ type Document struct {
 	Title         string
 	HTML          string
 	Text          string
+	Body          []byte
 	Type          ContentType
 	Headers       map[string]string
 	Challenge     *Challenge
@@ -69,11 +71,15 @@ const (
 	ChallengeCloudflare ChallengeVendor = "cloudflare"
 	ChallengeDataDome   ChallengeVendor = "datadome"
 	ChallengeRecaptcha  ChallengeVendor = "recaptcha"
+	ChallengeHCaptcha   ChallengeVendor = "hcaptcha"
+	ChallengeTurnstile  ChallengeVendor = "turnstile"
 )
 
 type Challenge struct {
-	Vendor  ChallengeVendor `json:"vendor"`
-	URL     string          `json:"url,omitempty"`
-	SiteKey string          `json:"sitekey,omitempty"`
-	DataS   string          `json:"data_s,omitempty"`
+	Vendor     ChallengeVendor `json:"vendor"`
+	URL        string          `json:"url,omitempty"`
+	SiteKey    string          `json:"sitekey,omitempty"`
+	DataS      string          `json:"data_s,omitempty"`
+	Version    string          `json:"version,omitempty"`
+	Enterprise bool            `json:"enterprise,omitempty"`
 }

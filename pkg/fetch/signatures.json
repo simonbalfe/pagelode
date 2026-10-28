@@ -44,7 +44,6 @@
     "hint_headers": ["x-datadome"]
   },
   "captchas": {
-    "datadome_frame": "iframe[src*='captcha-delivery.com']",
-    "recaptcha_widget": ".g-recaptcha[data-sitekey]"
+    "datadome_frame": "iframe[src*='captcha-delivery.com']"
   }
 }

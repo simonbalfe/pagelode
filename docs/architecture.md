@@ -14,7 +14,7 @@ sources:
     title: Node browser service
   - resource: ../compose.yaml
     title: Compose deployment
-generated: { by: human:simon, at: 2026-10-26T04:26:53Z }
+generated: { by: anthropic/claude-opus, at: 2026-10-27T21:00:00Z }
 ---
 # PageLode architecture
 
@@ -34,7 +34,7 @@ PageLode is designed around five constraints:
 
 ![PageLode extract components: callers, Go service, HTTP and browser engines, outside services, and Postgres](assets/extract-architecture.svg)
 
-The orchestrator tries the engines in order: 1 replay, 2 HTTP, 3 Lightpanda, 4 Patchright, 5 CapSolver. Batch workers skip Lightpanda.
+The orchestrator tries the engines in order: 1 replay, 2 HTTP (with one plain HTTP/1.1 retry when HTTP is blocked), 3 Lightpanda, 4 Patchright, 5 CapSolver. Batch workers skip Lightpanda. The [extraction algorithm](#extraction-algorithm) gives every step and exit.
 
 ```mermaid
 flowchart LR
@@ -62,41 +62,72 @@ flowchart LR
 
 The Go process owns every product decision, including proxy sessions and identity rotation. The browser service can render a URL and return browser facts (HTML, cookies, headers, a remaining challenge), but it cannot choose targets, select routes, extract content, or decide whether a result is acceptable. The same application graph serves one-shot CLI requests and the long-running HTTP API.
 
-## Request lifecycle
+## Extraction algorithm
+
+This is the full path of one `POST /extract` or `pagelode <URL>` request, in the order `fetch.Service.Extract` (`pkg/fetch/orchestrator.go`) runs it. Every fetch below is an *attempt*: it is classified (see [classification](#classification)), recorded in `attempts`, and, when accepted, passed to *resolve* (step 5).
 
 ```mermaid
 flowchart TD
-    Start[POST /extract] --> Validate{Valid HTTP or HTTPS URL?}
-    Validate -- No --> BadRequest[400 response]
-    Validate -- Yes --> Capacity{Extraction capacity available?}
-    Capacity -- No --> Busy[429 response]
-    Capacity -- Yes --> Replay{Stored clearance?}
-    Replay -- Usable --> Extract[Extract in Go]
-    Replay -- None or unusable --> Preferred{Patchright route or protected domain?}
-
-    Preferred -- Yes --> TryPatchright[Try browser service]
-    Preferred -- No --> TryTLS[Try profiled HTTP]
-
-    TryTLS --> ClassifyTLS{Classify response}
-    ClassifyTLS -- Usable --> Extract
-    ClassifyTLS -- Dead --> Dead[Return dead outcome]
-    ClassifyTLS -- "JavaScript shell, blocked, retryable, or error" --> TryPatchright
-
-    TryPatchright --> ClassifyPatchright{Classify response}
-    ClassifyPatchright -- Usable --> RememberPatchright[Remember route and clearance]
-    ClassifyPatchright -- Dead --> Dead
-    ClassifyPatchright -- Unusable --> SolverReady{CapSolver configured?}
-    SolverReady -- No --> Failed[Return failed outcome]
-    SolverReady -- Yes --> TryCapSolver[Solve Cloudflare session]
-    TryCapSolver --> ClassifySolved{Classify solved response}
-    ClassifySolved -- Usable --> Extract
-    ClassifySolved -- Unusable --> Failed
-
-    RememberPatchright --> Extract
-    Extract --> Success[Return Markdown, links, provider, and attempts]
+    Start[Request] --> Validate{"Valid URL, mode, engine, scroll, waitFor?"}
+    Validate -- No --> Bad[400 / error]
+    Validate -- Yes --> Slot{Extraction slot free?}
+    Slot -- No --> Busy[429]
+    Slot -- Yes --> Engine{engine}
+    Engine -- browser --> Chrome
+    Engine -- "auto or http" --> Replay{Stored clearance for host?}
+    Replay -- "yes, resolves" --> Done[Return result]
+    Replay -- "no or fails" --> Route{Host remembered as needing Chrome?}
+    Route -- yes --> Chrome
+    Route -- no --> TLS[HTTP attempt: Chrome TLS profile]
+    TLS -- "rejected certificate" --> Failed[Return failed]
+    TLS -- "accepted and resolves" --> Done
+    TLS -- "blocked with 403, 429, 503" --> Plain[Plain HTTP/1.1 attempt]
+    Plain -- resolves --> Done
+    Plain -- "does not resolve" --> Next
+    TLS -- dead --> Dead[Return dead]
+    TLS -- "non-HTML that cannot be read" --> Failed
+    TLS -- "held, needs render, blocked, retryable, error" --> Next{engine = http?}
+    Next -- yes --> HTTPOnly["Return held HTTP content, or needs_browser"]
+    Next -- no --> LP{"Lightpanda configured and page was a shell or held?"}
+    LP -- "yes, resolves" --> Done
+    LP -- "no or not resolved" --> DD{"DataDome block and CapSolver solves it?"}
+    DD -- "yes, resolves" --> Done
+    DD -- "no or not resolved" --> Chrome[Patchright render]
+    Chrome -- resolves --> Remember[Remember Chrome route and clearance] --> Done
+    Chrome -- dead --> Dead
+    Chrome -- "not resolved" --> Solver{"CapSolver configured, not tried, nothing held, vendor supported?"}
+    Solver -- "yes, resolves" --> Done
+    Solver -- "no or not resolved" --> Settle{HTTP content held?}
+    Settle -- yes --> Held[Return held HTTP content]
+    Settle -- no --> Failed
 ```
 
-Every loader produces the same internal `fetch.Document` shape. That keeps classification and extraction independent from transport details. [Browser routing](browser-routing.md) gives the exact rules.
+1. **Validate.** The URL must be absolute HTTP(S) (a bare domain gets `https://`). `mode` must be `auto`, `article`, or `full`; `engine` must be `auto`, `http`, or `browser`; `scroll` must be 0 to 50; `waitFor` at most 500 characters; `maxChars` not negative. Anything else is a `400` (API) or an error (CLI).
+2. **Admit.** The extraction limiter grants a slot or queues the request; a full queue returns `429`. See [concurrency](#concurrency-and-backpressure).
+3. **Pick the engine.** `engine: "browser"` skips straight to Patchright (step 10). `auto` and `http` continue below.
+4. **Replay.** If a browser render stored a clearance (cookies, user agent, headers) for this host, fetch over tls-client with it (provider `replay`). A resolved page or a `dead` page ends the request; otherwise the clearance is forgotten and the request continues.
+5. **Resolve** (runs after every accepted attempt):
+   - **PDF:** text through `pdftotext -layout`. Text returns `contentType: "pdf"`; no text layer returns `scanned_pdf`; a `pdftotext` error returns `failed`. A PDF never goes to a browser.
+   - **Text:** returned as is; empty text continues as unresolved.
+   - **HTML:** run [content extraction](#content-extraction). Empty Markdown marks the attempt `empty` and continues. An HTTP page that may be incomplete is *held* instead of returned: a thin page (under 500 readable characters with three or more `script[src]`, outcome `thin`) or a client-rendered app when a browser is configured. A held page is later returned if no render beats it (step 12).
+   - Otherwise the Markdown, title, links, and attempts are returned with `outcome: "ok"`.
+6. **Skip HTTP for known hosts.** A host remembered as needing Patchright (route memory or `PAGELODE_PROTECTED_DOMAINS`) skips steps 7 and 8.
+7. **HTTP attempt** (provider `tls`): tls-client with a Chrome 150 TLS and HTTP/2 fingerprint and Chrome's navigation headers (`sec-ch-ua*`, `sec-fetch-*`, `priority`, `en-US`), through the identity's proxy. Bodies are capped at 12 MiB, 64 MiB for PDFs.
+   - A rejected certificate ends the request `failed`; Chrome rejects the same certificates.
+   - Accepted content goes to resolve (step 5).
+   - `blocked` with HTTP 403, 429, or 503: one **plain attempt** (provider `plain`) with Go's standard HTTP/1.1 client and a non-browser user agent, because some sites block clients that imitate Chrome but serve plain ones. If it resolves, the request ends.
+   - `dead` ends the request; an accepted non-HTML response that did not resolve ends it `failed`.
+   - A page that was held or classified `needs_render` is marked for Lightpanda; `blocked`, `retryable`, and errors go on without it.
+8. **HTTP-only stop.** With `engine: "http"`, return the held HTTP content if there is one, otherwise `outcome: "needs_browser"`.
+9. **Lightpanda** (only when configured and step 7 held the page or saw a JavaScript shell). A resolved render ends the request. A held client app whose render adds no meaningful content returns the held HTTP content. A thin render, or a render no better than a held thin page, goes on to Chrome.
+10. **DataDome first.** When the anti-bot vendor seen so far is DataDome and CapSolver supports it, CapSolver runs before Chrome. A resolved result ends the request.
+11. **Patchright render** through the browser service (`POST /v1/render`): Chrome with the host's identity and sticky proxy, cookies from the session, `domcontentloaded`, challenge settling when hinted, `waitFor` when given, a quiet wait of at most `settle_ms`, optional scrolling, and the bodies of up to 10 same-site iframes appended to the HTML.
+    - Resolved: if Patchright itself produced the result, the host is remembered as a Chrome route and its session stored as a clearance (step 4 on later requests). When HTTP content is held, the render wins only if it is longer than a held thin page, or at least 200 characters and 10% longer than a held client app; otherwise the held content is returned.
+    - `dead` ends the request; a browser at capacity in a batch run returns a capacity error so the job is retried.
+12. **CapSolver** only when it is configured, not yet tried, nothing is held, and the vendor is one it solves (Cloudflare after Chrome). A resolved result ends the request.
+13. **Settle.** Return the held HTTP content if any (`outcome: "ok"`); otherwise `outcome: "failed"` with `provider` set to the last loader tried.
+
+Every loader produces the same internal `fetch.Document` shape, so classification and extraction do not depend on the transport. Batch runs split this path: `ExtractHTTP` does steps 1–7 and queues pages that need a browser, and `ExtractBrowser` does steps 11–13. [Browser routing](browser-routing.md) gives the exact routing rules and the measurements behind them.
 
 ## The loaders
 
@@ -104,7 +135,11 @@ Every loader produces the same internal `fetch.Document` shape. That keeps class
 
 The first attempt uses `bogdanfinn/tls-client` with a current Chrome TLS profile and browser-like request headers. It is the preferred path because it avoids using a browser. When a browser render has stored a clearance for the host, the same client first replays it (provider `replay`).
 
-The loader returns the status code, final URL, response headers, detected content type, response body, effective user agent, and portable cookies for possible browser escalation. A PDF body is turned into plain text here (`ledongthuc/pdf`), so a PDF with a text layer is returned with content type `pdf`; a scanned PDF has no text and fails. Responses are capped at 12 MiB. It uses the current browser identity's proxy, so HTTP and the browser share one exit IP. A certificate it rejects (unknown authority, wrong host name, or expired) ends the request as `failed` without a browser render, because Chrome rejects the same certificates.
+The loader returns the status code, final URL, response headers, detected content type, response body, effective user agent, and portable cookies for possible browser escalation. PDF bytes are kept and turned into text by `pdftotext -layout` (poppler-utils, installed in the Docker image) when the attempt resolves; a PDF with no text layer returns `scanned_pdf`. Responses are capped at 12 MiB, PDFs at 64 MiB. Fresh sessions send Chrome 150's navigation headers; a replayed clearance sends the headers the browser used. It uses the current browser identity's proxy, so HTTP and the browser share one exit IP. A certificate it rejects (unknown authority, wrong host name, or expired) ends the request as `failed` without a browser render, because Chrome rejects the same certificates.
+
+### Plain HTTP retry
+
+When the profiled HTTP attempt is `blocked` with HTTP 403, 429, or 503, one attempt goes out with Go's standard library client (provider `plain`): HTTP/1.1 only, user agent `Mozilla/5.0 (compatible; PageLode/1.0)`, `accept: */*`, and the identity's proxy. A bench from outside the US saw sites that answered a plain Python client but blocked the Chrome fingerprint; see the [contact pages bench](contact-pages-bench.md). It costs one request and runs before any render.
 
 ### Lightpanda
 
@@ -168,7 +203,7 @@ Classification occurs after every attempt and returns one of five states:
 |---|---|---|
 | `accept` | The response contains usable content | Extract it |
 | `needs_render` | The response resembles a JavaScript shell | Try the browser service |
-| `blocked` | The response contains strong challenge evidence | Try the browser service |
+| `blocked` | The response contains strong challenge evidence | On HTTP 403, 429, or 503, retry once with a plain HTTP/1.1 client; otherwise try the browser service |
 | `retryable` | The response failed without proving it is permanently absent | Escalate |
 | `dead` | The target returned 404 or 410, or a `200` page whose title marks it as a soft 404 or a parked domain | Stop |
 
@@ -194,14 +229,15 @@ stateDiagram-v2
 
 Accepted HTML remains in Go for deterministic processing:
 
-1. Parse the document with GoQuery and remove overlays: dialogs, `role="dialog"` and `aria-modal` regions, and cookie-consent containers. With `--image-alt` (API `imageAlt`), every image with alt text becomes `[img: alt]` before conversion. With `--keep-chrome` (API `keepChrome`), the text of page-level headers and navigation and of footers is collected here, deduplicated and joined with ` | `, and appended as `## Header` and `## Footer` after the content.
+1. Parse the document with GoQuery, decode protected emails in place (Cloudflare `/cdn-cgi/l/email-protection#…` links and `data-cfemail` elements, including entity-encoded addresses, and Finalsite `insertEmail(id, reversedDomain, reversedUser)` scripts), and remove overlays: dialogs, `role="dialog"` and `aria-modal` regions, and cookie-consent containers. With `--image-alt` (API `imageAlt`), every image with alt text becomes `[img: alt]` before conversion. With `--keep-chrome` (API `keepChrome`), the text of page-level headers and navigation and of footers is collected here, deduplicated and joined with ` | `, and appended as `## Header` and `## Footer` after the content.
 2. Attempt article extraction with Readeck's Go Readability implementation.
-3. Build the cleaned page: the body without navigation, asides, scripts, styles, frames, `hidden` elements (except `hidden="until-found"`, which browsers reveal on search), images without alt text, and small `aria-hidden` decorations; `aria-hidden` regions with 200 or more characters stay because frameworks wrap real content in them. Page-level `header` and `footer` elements go, but ones inside or containing `main`, `article`, or `[role=main]` stay, because they carry titles, bylines, and sometimes the whole page. Forms under 500 characters (search, sign-in, newsletter) go; larger forms stay, because some frameworks wrap the whole page in one.
+3. Build the cleaned page: the body without navigation, asides, scripts, styles, frames, `hidden` elements (except `hidden="until-found"`, which browsers reveal on search), images without alt text, and small `aria-hidden` decorations; `aria-hidden` regions with 200 or more characters stay because frameworks wrap real content in them. Page-level `header` and `footer` elements go, but ones inside or containing `main`, `article`, or `[role=main]` stay, because they carry titles, bylines, and sometimes the whole page. A form is dropped only when it holds under half the body's text, so ASP.NET WebForms pages that wrap the whole body in one `<form>` survive. Contacts removed here come back in step 7.
 4. In `auto` mode, return the cleaned page, so tables, captions, references, listings, and sections that Readability discards are kept. Readability's article is returned instead only when the cleaned page is shorter than the article and holds under 80% of its words, which happens when a site puts its content in a region the cleaning removes. `article` always returns the article and `full` always returns the cleaned page. An article under 250 characters counts as no article.
 5. Resolve every link against the page URL and convert tables to Markdown tables.
-6. Add selected JSON-LD and page-description facts.
-7. Collect, normalize, deduplicate, and sort up to 100 same-site links.
-8. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
+6. Add selected JSON-LD and page-description facts, including a `Contact:` line for any node (or nested `contactPoint`, `employee`, `member`, `department`, `subOrganization`) with a `telephone` or `email`.
+7. In `auto` and `full` modes, scan the whole page before cleaning (including overlays) for `tel:` and `mailto:` links and phone or email text. Any contact not already in the Markdown or in the `--keep-chrome` header and footer sections is appended under `## Contacts outside the main content`, labelled with its enclosing block, or with the nearest heading when that block is short. This keeps footer, sidebar, and modal contact details that cleaning or the article cut removes.
+8. Collect, normalize, deduplicate, and sort up to 100 same-site links.
+9. Limit returned Markdown to 12,000 Unicode characters by default; `--max-chars` and the API's `maxChars` change the limit, and `0` removes it.
 
 An HTTP result that may be incomplete is held while the browser renders the page: a thin page (fewer than 500 readable characters and three or more `script[src]` tags, attempt outcome `thin`) or a client-rendered app (React, Next.js, Nuxt, Astro, or Angular markers, or GitHub's `react-app` components). A rendered thin page is returned when its Markdown is longer. A rendered client-app page is returned only when its Markdown is at least 200 characters and 10% longer; otherwise the held HTTP content is, and so it is when the browser fails. The [routing rules](browser-routing.md#extraction-waterfall) list the markers and the measurements behind the threshold.
 
@@ -325,6 +361,7 @@ The loader shares the same HTTP client, browser service client, CapSolver client
 
 ## Current limitations
 
+- Scanned PDFs are reported as `scanned_pdf`; there is no OCR.
 - Without `PAGELODE_DATABASE_URL`, route memory and clearances live only in the process and are lost on exit.
 - Browser processes are reused through the browser service's warm identity pool. Interactive browser sessions exist only as raw CDP sessions on the browser service.
 - Challenge interaction is intentionally small and cannot solve every protection system.

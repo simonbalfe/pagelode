@@ -36,7 +36,7 @@ func TestHTTPResultsNeedingABrowserUseTheBrowserService(t *testing.T) {
 			httpFetcher := &stubFetcher{document: Document{Provider: ProviderTLS, StatusCode: 200, FinalURL: "https://example.com", Type: ContentHTML, HTML: test.html}}
 			browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
 			routes := NewRoutes(time.Hour, nil)
-			service := NewService(httpFetcher, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
+			service := NewService(httpFetcher, nil, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
 
 			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
 			if err != nil {
@@ -136,6 +136,46 @@ func TestExtractHTTPHandsBrowserWorkToTheBrowserStage(t *testing.T) {
 	}
 }
 
+func TestExtractEngineChoosesTheLoader(t *testing.T) {
+	t.Parallel()
+	shell := Document{Provider: ProviderTLS, StatusCode: 200, FinalURL: "https://example.com", Type: ContentHTML,
+		HTML: `<html><body><div id="root"></div><script src="/1.js"></script><script src="/2.js"></script><script src="/3.js"></script><script src="/4.js"></script></body></html>`}
+	for _, test := range []struct {
+		engine       Engine
+		http         Document
+		wantOutcome  string
+		wantProvider Provider
+		wantHTTP     int
+		wantBrowser  int
+	}{
+		{engine: EngineBrowser, http: usableDocument(ProviderTLS), wantOutcome: "ok", wantProvider: ProviderPatchright, wantHTTP: 0, wantBrowser: 1},
+		{engine: EngineHTTP, http: shell, wantOutcome: OutcomeNeedsBrowser, wantHTTP: 1, wantBrowser: 0},
+		{engine: EngineAuto, http: shell, wantOutcome: "ok", wantProvider: ProviderPatchright, wantHTTP: 1, wantBrowser: 1},
+	} {
+		t.Run(string(test.engine), func(t *testing.T) {
+			t.Parallel()
+			httpFetcher := &stubFetcher{document: test.http}
+			browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
+			options := DefaultOptions()
+			options.Engine = test.engine
+
+			result, err := testService(httpFetcher, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", options)
+			if err != nil {
+				t.Fatalf("Extract() error = %v", err)
+			}
+			if result.Outcome != test.wantOutcome || result.Provider != test.wantProvider {
+				t.Errorf("Extract() = %q via %q, want %q via %q", result.Outcome, result.Provider, test.wantOutcome, test.wantProvider)
+			}
+			if httpFetcher.calls != test.wantHTTP || browserFetcher.calls != test.wantBrowser {
+				t.Errorf("calls = http:%d browser:%d, want http:%d browser:%d", httpFetcher.calls, browserFetcher.calls, test.wantHTTP, test.wantBrowser)
+			}
+		})
+	}
+	if _, err := testService(&stubFetcher{}, nil, nil, nil).Extract(context.Background(), "https://example.com", Options{Engine: "lightpanda"}); err == nil {
+		t.Error("Extract() accepted an unknown engine")
+	}
+}
+
 func TestExtractBrowserReturnsCapacityErrorsInsteadOfFailing(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -150,7 +190,7 @@ func TestExtractBrowserReturnsCapacityErrorsInsteadOfFailing(t *testing.T) {
 			browserFetcher := &stubFetcher{err: test.err}
 			capSolverFetcher := &stubFetcher{document: usableDocument(ProviderCapSolver)}
 			routes := NewRoutes(time.Hour, nil)
-			service := NewService(&stubFetcher{}, nil, browserFetcher, capSolverFetcher, routes, NewClearances(time.Hour))
+			service := NewService(&stubFetcher{}, nil, nil, browserFetcher, capSolverFetcher, routes, NewClearances(time.Hour))
 
 			_, err := service.ExtractBrowser(context.Background(), "https://example.com")
 			if !errors.Is(err, test.err) {
@@ -265,7 +305,7 @@ func TestAntiBotVendorDecidesWhenCapSolverRuns(t *testing.T) {
 }
 
 func testService(httpFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, protected []string) *Service {
-	return NewService(httpFetcher, nil, browserFetcher, capSolverFetcher, NewRoutes(time.Hour, protected), NewClearances(time.Hour))
+	return NewService(httpFetcher, nil, nil, browserFetcher, capSolverFetcher, NewRoutes(time.Hour, protected), NewClearances(time.Hour))
 }
 
 func TestLightpandaRendersBeforeChrome(t *testing.T) {
@@ -295,7 +335,7 @@ func TestLightpandaRendersBeforeChrome(t *testing.T) {
 			t.Parallel()
 			chrome := &stubFetcher{document: clientAppDocument(ProviderPatchright, 40)}
 			routes := NewRoutes(time.Hour, nil)
-			service := NewService(&stubFetcher{document: test.http}, test.lightpanda, chrome, nil, routes, NewClearances(time.Hour))
+			service := NewService(&stubFetcher{document: test.http}, nil, test.lightpanda, chrome, nil, routes, NewClearances(time.Hour))
 
 			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
 			if err != nil {
@@ -439,7 +479,7 @@ func TestClientAppKeepsHTTPUnlessTheBrowserAddsMeaningfulContent(t *testing.T) {
 			t.Parallel()
 			routes := NewRoutes(time.Hour, nil)
 			browserFetcher := &stubFetcher{document: test.browser}
-			service := NewService(&stubFetcher{document: clientAppDocument(ProviderTLS, 10)}, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
+			service := NewService(&stubFetcher{document: clientAppDocument(ProviderTLS, 10)}, nil, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
 
 			result, err := service.Extract(context.Background(), "https://example.com", Options{})
 			if err != nil {
@@ -599,6 +639,35 @@ func TestRetryAfterWaits(t *testing.T) {
 	}
 }
 
+func TestBlockedTLSRetriesAsAPlainClientBeforeTheBrowser(t *testing.T) {
+	t.Parallel()
+	forbidden := Document{Provider: ProviderTLS, StatusCode: 403, FinalURL: "https://example.com/", Type: ContentHTML, HTML: `<html><body><h1>Forbidden</h1></body></html>`}
+	for _, test := range []struct {
+		name         string
+		plain        Document
+		wantProvider Provider
+		wantBrowser  int
+	}{
+		{name: "plain client gets the page", plain: usableDocument(ProviderPlain), wantProvider: ProviderPlain, wantBrowser: 0},
+		{name: "plain client is blocked too", plain: forbidden, wantProvider: ProviderPatchright, wantBrowser: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			plainFetcher := &stubFetcher{document: test.plain}
+			browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
+			service := NewService(&stubFetcher{document: forbidden}, plainFetcher, nil, browserFetcher, nil, NewRoutes(time.Hour, nil), NewClearances(time.Hour))
+
+			result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
+			if err != nil {
+				t.Fatalf("Extract() error = %v", err)
+			}
+			if result.Outcome != "ok" || result.Provider != test.wantProvider || plainFetcher.calls != 1 || browserFetcher.calls != test.wantBrowser {
+				t.Errorf("Extract() = %q via %q with plain:%d browser:%d, want ok via %q with plain:1 browser:%d", result.Outcome, result.Provider, plainFetcher.calls, browserFetcher.calls, test.wantProvider, test.wantBrowser)
+			}
+		})
+	}
+}
+
 type toggleRecorder struct {
 	document Document
 	toggles  []bool
@@ -619,7 +688,7 @@ func TestTogglesRenderInTheBrowserAndReturnVariants(t *testing.T) {
 	httpFetcher := &stubFetcher{document: usableDocument(ProviderTLS)}
 	browserFetcher := &toggleRecorder{document: rendered}
 	routes := NewRoutes(time.Hour, nil)
-	service := NewService(httpFetcher, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
+	service := NewService(httpFetcher, nil, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
 
 	options := DefaultOptions()
 	options.Toggles = true

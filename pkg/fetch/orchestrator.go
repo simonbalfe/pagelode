@@ -14,6 +14,7 @@ import (
 const (
 	DefaultMaxCharacters        = 12_000
 	MaximumScrollSteps          = 50
+	maximumWaitForLength        = 500
 	thinContentCharacters       = 500
 	thinContentScripts          = 3
 	minimumRenderGainCharacters = 200
@@ -49,20 +50,58 @@ func TogglesFrom(ctx context.Context) bool {
 	return enabled
 }
 
+type waitForKey struct{}
+
+func WithWaitFor(ctx context.Context, selector string) context.Context {
+	if selector == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, waitForKey{}, selector)
+}
+
+func WaitForFrom(ctx context.Context) string {
+	selector, _ := ctx.Value(waitForKey{}).(string)
+	return selector
+}
+
+type Engine string
+
+const (
+	EngineAuto    Engine = "auto"
+	EngineHTTP    Engine = "http"
+	EngineBrowser Engine = "browser"
+)
+
+func ParseEngine(value string) (Engine, error) {
+	switch engine := Engine(value); engine {
+	case "", EngineAuto:
+		return EngineAuto, nil
+	case EngineHTTP, EngineBrowser:
+		return engine, nil
+	default:
+		return "", errors.New("extract: engine must be auto, http, or browser")
+	}
+}
+
 type Options struct {
 	MaxCharacters int
 	Mode          Mode
 	Scroll        int
+	WaitFor       string
+	Engine        Engine
 	ImageAlt      bool
 	KeepChrome    bool
 	Toggles       bool
 }
 
 func DefaultOptions() Options {
-	return Options{MaxCharacters: DefaultMaxCharacters, Mode: ModeAuto}
+	return Options{MaxCharacters: DefaultMaxCharacters, Mode: ModeAuto, Engine: EngineAuto}
 }
 
-const OutcomeNeedsBrowser = "needs_browser"
+const (
+	OutcomeNeedsBrowser = "needs_browser"
+	OutcomeScannedPDF   = "scanned_pdf"
+)
 
 type Fetcher interface {
 	Fetch(context.Context, string, Session) (Document, error)
@@ -107,6 +146,7 @@ type VariantContent struct {
 
 type Service struct {
 	http       Fetcher
+	plain      Fetcher
 	lightpanda Fetcher
 	browser    Fetcher
 	capsolver  Fetcher
@@ -115,9 +155,10 @@ type Service struct {
 	resolver   *Resolver
 }
 
-func NewService(httpFetcher Fetcher, lightpandaFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, routes *Routes, clearances *Clearances) *Service {
+func NewService(httpFetcher Fetcher, plainFetcher Fetcher, lightpandaFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, routes *Routes, clearances *Clearances) *Service {
 	return &Service{
 		http:       httpFetcher,
+		plain:      plainFetcher,
 		lightpanda: lightpandaFetcher,
 		browser:    browserFetcher,
 		capsolver:  capSolverFetcher,
@@ -158,12 +199,18 @@ func (s *Service) Extract(ctx context.Context, input string, options Options) (R
 	if result, done := s.checkDNS(ctx, &state); done {
 		return result, nil
 	}
-	if state.toggles {
+	if state.toggles || state.engine == EngineBrowser {
 		return s.tryPatchright(ctx, &state, Session{})
 	}
 	result, session, done, err := s.httpStage(ctx, &state)
 	if done || err != nil {
 		return result, err
+	}
+	if state.engine == EngineHTTP {
+		if state.provisional != nil {
+			return provisionalResult(state), nil
+		}
+		return needsBrowserResult(state), nil
 	}
 	if result, done := s.tryLightpanda(ctx, &state, session); done {
 		return result, nil
@@ -222,8 +269,16 @@ func (s *Service) httpStage(ctx context.Context, state *runState) (Result, Sessi
 		}
 		return Result{}, Session{}, false, nil
 	}
-	if result, done := s.resolveDocument(state, document, classification); done {
+	if result, done := s.resolveDocument(ctx, state, document, classification); done {
 		return result, Session{}, true, nil
+	}
+	if classification.Kind == Blocked && s.plain != nil && plainRetryStatus(document.StatusCode) {
+		plainDocument, plainClassification, ok := s.attempt(ctx, state, ProviderPlain, s.plain, Session{})
+		if ok {
+			if result, done := s.resolveDocument(ctx, state, plainDocument, plainClassification); done {
+				return result, Session{}, true, nil
+			}
+		}
 	}
 
 	switch classification.Kind {
@@ -286,6 +341,10 @@ func retryAfter(ctx context.Context, document Document, classification Verdict, 
 	return wait, true
 }
 
+func plainRetryStatus(status int) bool {
+	return status == 403 || status == 429 || status == 503
+}
+
 func (s *Service) tryReplay(ctx context.Context, state *runState) (Result, bool) {
 	session, ok := s.clearances.Get(state.host)
 	if !ok {
@@ -293,7 +352,7 @@ func (s *Service) tryReplay(ctx context.Context, state *runState) (Result, bool)
 	}
 	document, classification, ok := s.attempt(ctx, state, ProviderReplay, s.http, session)
 	if ok {
-		if result, done := s.resolveDocument(state, document, classification); done {
+		if result, done := s.resolveDocument(ctx, state, document, classification); done {
 			return result, true
 		}
 		if classification.Kind == Dead {
@@ -315,7 +374,7 @@ func (s *Service) tryLightpanda(ctx context.Context, state *runState, session Se
 	if classification.Kind == Dead {
 		return failedResult(*state, document, "dead"), true
 	}
-	return s.resolveDocument(state, document, classification)
+	return s.resolveDocument(ctx, state, document, classification)
 }
 
 func (s *Service) tryPatchright(ctx context.Context, state *runState, session Session) (Result, error) {
@@ -329,7 +388,7 @@ func (s *Service) tryPatchright(ctx context.Context, state *runState, session Se
 		}
 		return s.tryCapSolver(ctx, state, session)
 	}
-	if result, done := s.resolveDocument(state, document, classification); done {
+	if result, done := s.resolveDocument(ctx, state, document, classification); done {
 		if result.Provider == ProviderPatchright && !state.toggles {
 			s.routes.Record(state.host, ProviderPatchright)
 			s.clearances.Record(state.host, document.Session)
@@ -350,7 +409,7 @@ func (s *Service) trySolverFirst(ctx context.Context, state *runState, session S
 	if !ok {
 		return Result{}, false
 	}
-	if result, done := s.resolveDocument(state, document, classification); done {
+	if result, done := s.resolveDocument(ctx, state, document, classification); done {
 		return result, true
 	}
 	if classification.Kind == Dead {
@@ -375,7 +434,7 @@ func (s *Service) tryCapSolver(ctx context.Context, state *runState, session Ses
 	if !ok {
 		return settledFailure(*state, state.last, "failed"), nil
 	}
-	if result, done := s.resolveDocument(state, document, classification); done {
+	if result, done := s.resolveDocument(ctx, state, document, classification); done {
 		return result, nil
 	}
 	if classification.Kind == Dead {
@@ -399,7 +458,7 @@ func provisionalResult(state runState) Result {
 func (s *Service) attempt(ctx context.Context, state *runState, provider Provider, fetcher Fetcher, session Session) (Document, Verdict, bool) {
 	state.tried[provider] = true
 	started := time.Now()
-	document, err := fetcher.Fetch(WithToggles(WithScroll(ctx, state.scroll), state.toggles), state.target, session)
+	document, err := fetcher.Fetch(WithWaitFor(WithToggles(WithScroll(ctx, state.scroll), state.toggles), state.waitFor), state.target, session)
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
 		state.attempts = append(state.attempts, Attempt{Provider: provider, Outcome: "error", DurationMS: duration, Detail: concise(err)})
@@ -415,7 +474,7 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 
 	document.Provider = provider
 	state.last = document
-	if provider == ProviderTLS || provider == ProviderReplay {
+	if provider == ProviderTLS || provider == ProviderReplay || provider == ProviderPlain {
 		if len(document.RedirectChain) > 0 {
 			state.redirectChain = document.RedirectChain
 		}
@@ -449,13 +508,15 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 	return document, classification, true
 }
 
-func (s *Service) resolveDocument(state *runState, document Document, classification Verdict) (Result, bool) {
+func (s *Service) resolveDocument(ctx context.Context, state *runState, document Document, classification Verdict) (Result, bool) {
 	if classification.Kind != Accept {
 		return Result{}, false
 	}
 
 	switch document.Type {
-	case ContentText, ContentPDF:
+	case ContentPDF:
+		return pdfResult(ctx, state, document), true
+	case ContentText:
 		if strings.TrimSpace(document.Text) == "" {
 			state.markLastAttempt("empty", fmt.Sprintf("%s response has no extractable text", document.Type))
 			return Result{}, false
@@ -540,6 +601,8 @@ type runState struct {
 	markdown            MarkdownOptions
 	provisional         *provisionalContent
 	scroll              int
+	waitFor             string
+	engine              Engine
 	toggles             bool
 	lightweight         bool
 	dns                 *DNSRecord
@@ -558,6 +621,9 @@ func newRunState(input string, options Options) (runState, error) {
 	if options.MaxCharacters < 0 {
 		return runState{}, errors.New("extract: max characters must not be negative")
 	}
+	if len(options.WaitFor) > maximumWaitForLength {
+		return runState{}, fmt.Errorf("extract: waitFor must be at most %d characters", maximumWaitForLength)
+	}
 	if options.Scroll < 0 || options.Scroll > MaximumScrollSteps {
 		return runState{}, fmt.Errorf("extract: scroll must be between 0 and %d", MaximumScrollSteps)
 	}
@@ -565,9 +631,16 @@ func newRunState(input string, options Options) (runState, error) {
 	if err != nil {
 		return runState{}, err
 	}
+	engine, err := ParseEngine(string(options.Engine))
+	if err != nil {
+		return runState{}, err
+	}
 	target, err := parseURL(input)
 	if err != nil {
 		return runState{}, err
+	}
+	if options.Toggles && engine == EngineHTTP {
+		return runState{}, errors.New("extract: toggles need the browser, so engine must not be http")
 	}
 	return runState{
 		target:        target.String(),
@@ -576,8 +649,33 @@ func newRunState(input string, options Options) (runState, error) {
 		maxCharacters: options.MaxCharacters,
 		markdown:      MarkdownOptions{Mode: mode, ImageAlt: options.ImageAlt, KeepChrome: options.KeepChrome},
 		scroll:        options.Scroll,
+		waitFor:       options.WaitFor,
+		engine:        engine,
 		toggles:       options.Toggles,
 	}, nil
+}
+
+func pdfResult(ctx context.Context, state *runState, document Document) Result {
+	text, err := PDFText(ctx, document.Body)
+	last := len(state.attempts) - 1
+	switch {
+	case err != nil:
+		if last >= 0 {
+			state.attempts[last].Outcome = "error"
+			state.attempts[last].Detail = concise(err)
+		}
+		return failedResult(*state, document, "failed")
+	case strings.TrimSpace(text) == "":
+		if last >= 0 {
+			state.attempts[last].Outcome = OutcomeScannedPDF
+			state.attempts[last].Detail = "PDF has no text layer"
+		}
+		return failedResult(*state, document, OutcomeScannedPDF)
+	}
+	if last >= 0 {
+		state.attempts[last].Detail = "PDF text"
+	}
+	return successResult(*state, document, bounded(text, state.maxCharacters), nil, document.Title)
 }
 
 func needsBrowserResult(state runState) Result {

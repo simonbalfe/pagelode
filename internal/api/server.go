@@ -79,6 +79,8 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 		MaxChars   *int   `json:"maxChars"`
 		Mode       string `json:"mode"`
 		Scroll     int    `json:"scroll"`
+		Engine     string `json:"engine"`
+		WaitFor    string `json:"waitFor"`
 		ImageAlt   bool   `json:"imageAlt"`
 		KeepChrome bool   `json:"keepChrome"`
 		Toggles    bool   `json:"toggles"`
@@ -96,6 +98,8 @@ func (s *Server) extract(response http.ResponseWriter, request *http.Request) {
 	options := fetch.DefaultOptions()
 	options.Mode = fetch.Mode(input.Mode)
 	options.Scroll = input.Scroll
+	options.Engine = fetch.Engine(input.Engine)
+	options.WaitFor = input.WaitFor
 	options.ImageAlt = input.ImageAlt
 	options.KeepChrome = input.KeepChrome
 	options.Toggles = input.Toggles
