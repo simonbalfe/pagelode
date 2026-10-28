@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,6 +18,7 @@ const (
 	thinContentScripts          = 3
 	minimumRenderGainCharacters = 200
 	minimumRenderGainRatio      = 1.1
+	maxRetryAfter               = 60 * time.Second
 )
 
 type scrollKey struct{}
@@ -32,10 +35,27 @@ func ScrollFrom(ctx context.Context) int {
 	return steps
 }
 
+type togglesKey struct{}
+
+func WithToggles(ctx context.Context, enabled bool) context.Context {
+	if !enabled {
+		return ctx
+	}
+	return context.WithValue(ctx, togglesKey{}, true)
+}
+
+func TogglesFrom(ctx context.Context) bool {
+	enabled, _ := ctx.Value(togglesKey{}).(bool)
+	return enabled
+}
+
 type Options struct {
 	MaxCharacters int
 	Mode          Mode
 	Scroll        int
+	ImageAlt      bool
+	KeepChrome    bool
+	Toggles       bool
 }
 
 func DefaultOptions() Options {
@@ -64,15 +84,25 @@ type ChallengeSolver interface {
 }
 
 type Result struct {
-	URL         string      `json:"url"`
-	FinalURL    string      `json:"finalUrl,omitempty"`
-	Title       string      `json:"title,omitempty"`
-	Content     string      `json:"content"`
-	ContentType ContentType `json:"contentType"`
-	Provider    Provider    `json:"provider"`
-	Outcome     string      `json:"outcome"`
-	Links       []string    `json:"links"`
-	Attempts    []Attempt   `json:"attempts"`
+	URL           string           `json:"url"`
+	FinalURL      string           `json:"finalUrl,omitempty"`
+	Title         string           `json:"title,omitempty"`
+	Content       string           `json:"content"`
+	ContentType   ContentType      `json:"contentType"`
+	Provider      Provider         `json:"provider"`
+	Outcome       string           `json:"outcome"`
+	Links         []string         `json:"links"`
+	Attempts      []Attempt        `json:"attempts"`
+	DNS           *DNSRecord       `json:"dns,omitempty"`
+	RedirectChain []string         `json:"redirectChain,omitempty"`
+	Variants      []VariantContent `json:"variants,omitempty"`
+	Document      Document         `json:"-"`
+	Plain         *Document        `json:"-"`
+}
+
+type VariantContent struct {
+	Label   string `json:"label"`
+	Content string `json:"content"`
 }
 
 type Service struct {
@@ -82,6 +112,7 @@ type Service struct {
 	capsolver  Fetcher
 	routes     *Routes
 	clearances *Clearances
+	resolver   *Resolver
 }
 
 func NewService(httpFetcher Fetcher, lightpandaFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, routes *Routes, clearances *Clearances) *Service {
@@ -95,10 +126,40 @@ func NewService(httpFetcher Fetcher, lightpandaFetcher Fetcher, browserFetcher F
 	}
 }
 
+func (s *Service) WithResolver(resolver *Resolver) *Service {
+	s.resolver = resolver
+	return s
+}
+
+func (s *Service) checkDNS(ctx context.Context, state *runState) (Result, bool) {
+	if s.resolver == nil {
+		return Result{}, false
+	}
+	started := time.Now()
+	record, err := s.resolver.Check(ctx, state.host)
+	duration := time.Since(started).Milliseconds()
+	if errors.Is(err, ErrHostNotFound) {
+		state.attempts = append(state.attempts, Attempt{Provider: ProviderDNS, Outcome: "dead", DurationMS: duration, Detail: "host has no DNS records"})
+		return failedResult(*state, Document{Provider: ProviderDNS, Type: ContentUnknown}, "dead"), true
+	}
+	if err != nil {
+		state.attempts = append(state.attempts, Attempt{Provider: ProviderDNS, Outcome: "error", DurationMS: duration, Detail: concise(err)})
+		return Result{}, false
+	}
+	state.dns = &record
+	return Result{}, false
+}
+
 func (s *Service) Extract(ctx context.Context, input string, options Options) (Result, error) {
 	state, err := newRunState(input, options)
 	if err != nil {
 		return Result{}, err
+	}
+	if result, done := s.checkDNS(ctx, &state); done {
+		return result, nil
+	}
+	if state.toggles {
+		return s.tryPatchright(ctx, &state, Session{})
 	}
 	result, session, done, err := s.httpStage(ctx, &state)
 	if done || err != nil {
@@ -118,6 +179,9 @@ func (s *Service) ExtractHTTP(ctx context.Context, input string) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
+	if result, done := s.checkDNS(ctx, &state); done {
+		return result, nil
+	}
 	result, _, done, err := s.httpStage(ctx, &state)
 	if done || err != nil {
 		return result, err
@@ -133,6 +197,9 @@ func (s *Service) ExtractBrowser(ctx context.Context, input string) (Result, err
 	if err != nil {
 		return Result{}, err
 	}
+	if result, done := s.checkDNS(ctx, &state); done {
+		return result, nil
+	}
 	state.deferOnCapacity = true
 	return s.tryPatchright(ctx, &state, Session{})
 }
@@ -146,6 +213,9 @@ func (s *Service) httpStage(ctx context.Context, state *runState) (Result, Sessi
 	}
 
 	document, classification, ok := s.attempt(ctx, state, ProviderTLS, s.http, Session{})
+	if ok {
+		document, classification, ok = s.honourRetryAfter(ctx, state, document, classification)
+	}
 	if !ok {
 		if state.certificateRejected {
 			return failedResult(*state, state.last, "failed"), Session{}, true, nil
@@ -173,6 +243,47 @@ func (s *Service) httpStage(ctx context.Context, state *runState) (Result, Sessi
 	default:
 		return Result{}, Session{}, true, fmt.Errorf("extract: unsupported classification %q", classification.Kind)
 	}
+}
+
+func (s *Service) honourRetryAfter(ctx context.Context, state *runState, document Document, classification Verdict) (Document, Verdict, bool) {
+	wait, ok := retryAfter(ctx, document, classification, time.Now())
+	if !ok {
+		return document, classification, true
+	}
+	if last := len(state.attempts) - 1; last >= 0 {
+		state.attempts[last].Detail += fmt.Sprintf("; retrying after %s (Retry-After)", wait)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return document, classification, true
+	case <-timer.C:
+	}
+	return s.attempt(ctx, state, ProviderTLS, s.http, Session{})
+}
+
+func retryAfter(ctx context.Context, document Document, classification Verdict, now time.Time) (time.Duration, bool) {
+	if document.StatusCode != http.StatusTooManyRequests && document.StatusCode != http.StatusServiceUnavailable || classification.Vendor != "" {
+		return 0, false
+	}
+	value := strings.TrimSpace(document.Headers["retry-after"])
+	if value == "" {
+		return 0, false
+	}
+	var wait time.Duration
+	if seconds, err := strconv.Atoi(value); err == nil && seconds >= 0 {
+		wait = time.Duration(seconds) * time.Second
+	} else if at, err := http.ParseTime(value); err == nil {
+		wait = max(at.Sub(now), 0)
+	} else {
+		return 0, false
+	}
+	wait = min(wait, maxRetryAfter)
+	if deadline, ok := ctx.Deadline(); ok && !now.Add(wait).Before(deadline) {
+		return 0, false
+	}
+	return wait, true
 }
 
 func (s *Service) tryReplay(ctx context.Context, state *runState) (Result, bool) {
@@ -219,7 +330,7 @@ func (s *Service) tryPatchright(ctx context.Context, state *runState, session Se
 		return s.tryCapSolver(ctx, state, session)
 	}
 	if result, done := s.resolveDocument(state, document, classification); done {
-		if result.Provider == ProviderPatchright {
+		if result.Provider == ProviderPatchright && !state.toggles {
 			s.routes.Record(state.host, ProviderPatchright)
 			s.clearances.Record(state.host, document.Session)
 		}
@@ -282,13 +393,13 @@ func settledFailure(state runState, document Document, outcome string) Result {
 
 func provisionalResult(state runState) Result {
 	held := state.provisional
-	return successResult(state, held.document, bounded(held.content, state.maxCharacters), held.links, held.title)
+	return successResult(state, held.document, bounded(held.content, state.maxCharacters)+held.chrome, held.links, held.title)
 }
 
 func (s *Service) attempt(ctx context.Context, state *runState, provider Provider, fetcher Fetcher, session Session) (Document, Verdict, bool) {
 	state.tried[provider] = true
 	started := time.Now()
-	document, err := fetcher.Fetch(WithScroll(ctx, state.scroll), state.target, session)
+	document, err := fetcher.Fetch(WithToggles(WithScroll(ctx, state.scroll), state.toggles), state.target, session)
 	duration := time.Since(started).Milliseconds()
 	if err != nil {
 		state.attempts = append(state.attempts, Attempt{Provider: provider, Outcome: "error", DurationMS: duration, Detail: concise(err)})
@@ -304,6 +415,15 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 
 	document.Provider = provider
 	state.last = document
+	if provider == ProviderTLS || provider == ProviderReplay {
+		if len(document.RedirectChain) > 0 {
+			state.redirectChain = document.RedirectChain
+		}
+		if document.Type == ContentHTML {
+			plain := document
+			state.plain = &plain
+		}
+	}
 	classification := Classify(document)
 	if classification.Kind == Blocked && classification.Vendor != "" {
 		state.vendor = classification.Vendor
@@ -342,7 +462,7 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 		}
 		return successResult(*state, document, bounded(document.Text, state.maxCharacters), nil, document.Title), true
 	case ContentHTML:
-		extracted, err := ExtractHTML(document.HTML, document.FinalURL, state.mode)
+		extracted, err := ExtractHTML(document.HTML, document.FinalURL, state.markdown)
 		if err != nil || strings.TrimSpace(extracted.Content) == "" {
 			state.markLastAttempt("empty", "no readable content")
 			return Result{}, false
@@ -352,7 +472,7 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 			title = extracted.Title
 		}
 		if document.Provider == ProviderTLS && state.provisional == nil {
-			held := &provisionalContent{document: document, content: extracted.Content, links: extracted.Links, title: title}
+			held := &provisionalContent{document: document, content: extracted.Content, chrome: extracted.Chrome, links: extracted.Links, title: title}
 			if extracted.ReadableCharacters < thinContentCharacters && extracted.ScriptCount >= thinContentScripts {
 				held.thin = true
 				state.provisional = held
@@ -383,7 +503,7 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 			state.markLastAttempt("ok", "rendered page adds no meaningful content to HTTP; kept HTTP")
 			return provisionalResult(*state), true
 		}
-		return successResult(*state, document, bounded(extracted.Content, state.maxCharacters), extracted.Links, title), true
+		return successResult(*state, document, bounded(extracted.Content, state.maxCharacters)+extracted.Chrome, extracted.Links, title), true
 	default:
 		return Result{}, false
 	}
@@ -392,6 +512,7 @@ func (s *Service) resolveDocument(state *runState, document Document, classifica
 type provisionalContent struct {
 	document Document
 	content  string
+	chrome   string
 	links    []string
 	title    string
 	thin     bool
@@ -416,10 +537,14 @@ type runState struct {
 	capacityErr         error
 	certificateRejected bool
 	maxCharacters       int
-	mode                Mode
+	markdown            MarkdownOptions
 	provisional         *provisionalContent
 	scroll              int
+	toggles             bool
 	lightweight         bool
+	dns                 *DNSRecord
+	redirectChain       []string
+	plain               *Document
 }
 
 func (r *runState) markLastAttempt(outcome string, detail string) {
@@ -444,16 +569,27 @@ func newRunState(input string, options Options) (runState, error) {
 	if err != nil {
 		return runState{}, err
 	}
-	return runState{target: target.String(), host: target.Hostname(), tried: make(map[Provider]bool), maxCharacters: options.MaxCharacters, mode: mode, scroll: options.Scroll}, nil
+	return runState{
+		target:        target.String(),
+		host:          target.Hostname(),
+		tried:         make(map[Provider]bool),
+		maxCharacters: options.MaxCharacters,
+		markdown:      MarkdownOptions{Mode: mode, ImageAlt: options.ImageAlt, KeepChrome: options.KeepChrome},
+		scroll:        options.Scroll,
+		toggles:       options.Toggles,
+	}, nil
 }
 
 func needsBrowserResult(state runState) Result {
 	return Result{
-		URL:         state.target,
-		ContentType: ContentUnknown,
-		Outcome:     OutcomeNeedsBrowser,
-		Links:       []string{},
-		Attempts:    state.attempts,
+		URL:           state.target,
+		ContentType:   ContentUnknown,
+		Outcome:       OutcomeNeedsBrowser,
+		Links:         []string{},
+		Attempts:      state.attempts,
+		DNS:           state.dns,
+		RedirectChain: state.redirectChain,
+		Plain:         state.plain,
 	}
 }
 
@@ -462,29 +598,53 @@ func successResult(state runState, document Document, content string, links []st
 		links = []string{}
 	}
 	return Result{
-		URL:         state.target,
-		FinalURL:    document.FinalURL,
-		Title:       title,
-		Content:     content,
-		ContentType: document.Type,
-		Provider:    document.Provider,
-		Outcome:     "ok",
-		Links:       links,
-		Attempts:    state.attempts,
+		URL:           state.target,
+		FinalURL:      document.FinalURL,
+		Title:         title,
+		Content:       content,
+		ContentType:   document.Type,
+		Provider:      document.Provider,
+		Outcome:       "ok",
+		Links:         links,
+		Attempts:      state.attempts,
+		DNS:           state.dns,
+		RedirectChain: state.redirectChain,
+		Variants:      variantContents(state, document),
+		Document:      document,
+		Plain:         state.plain,
 	}
+}
+
+func variantContents(state runState, document Document) []VariantContent {
+	if len(document.Variants) == 0 {
+		return nil
+	}
+	variants := make([]VariantContent, 0, len(document.Variants))
+	for _, variant := range document.Variants {
+		extracted, err := ExtractHTML(variant.HTML, document.FinalURL, state.markdown)
+		if err != nil || strings.TrimSpace(extracted.Content) == "" {
+			continue
+		}
+		variants = append(variants, VariantContent{Label: variant.Label, Content: bounded(extracted.Content, state.maxCharacters) + extracted.Chrome})
+	}
+	return variants
 }
 
 func failedResult(state runState, document Document, outcome string) Result {
 	return Result{
-		URL:         state.target,
-		FinalURL:    document.FinalURL,
-		Title:       document.Title,
-		Content:     "",
-		ContentType: document.Type,
-		Provider:    document.Provider,
-		Outcome:     outcome,
-		Links:       []string{},
-		Attempts:    state.attempts,
+		URL:           state.target,
+		FinalURL:      document.FinalURL,
+		Title:         document.Title,
+		Content:       "",
+		ContentType:   document.Type,
+		Provider:      document.Provider,
+		Outcome:       outcome,
+		Links:         []string{},
+		Attempts:      state.attempts,
+		DNS:           state.dns,
+		RedirectChain: state.redirectChain,
+		Document:      document,
+		Plain:         state.plain,
 	}
 }
 

@@ -23,11 +23,14 @@ const (
 	maxResponseBytes       = 12 << 20
 	maxConcurrentLocations = 8
 	userAgent              = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+	maxRedirects           = 10
+	DefaultHTTPTimeout     = 30 * time.Second
 )
 
 type HTTPClient struct {
 	proxyURL string
 	current  func(host string) string
+	timeout  time.Duration
 }
 
 type Form struct {
@@ -45,12 +48,24 @@ func NewFollowingHTTPClient(current func(host string) string) *HTTPClient {
 	return &HTTPClient{current: current}
 }
 
+func (c *HTTPClient) WithTimeout(timeout time.Duration) *HTTPClient {
+	c.timeout = timeout
+	return c
+}
+
 func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Session) (Document, error) {
 	parsedTargetURL, err := url.Parse(targetURL)
 	if err != nil {
 		return Document{}, fmt.Errorf("http fetch: parse target URL: %w", err)
 	}
-	client, err := c.client(parsedTargetURL, session)
+	chain := []string{targetURL}
+	client, err := c.client(parsedTargetURL, session, tlsclient.WithCustomRedirectFunc(func(request *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		chain = append(chain, request.URL.String())
+		return nil
+	}))
 	if err != nil {
 		return Document{}, err
 	}
@@ -99,11 +114,12 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 		}
 	}
 	document := Document{
-		Provider:   ProviderTLS,
-		StatusCode: response.StatusCode,
-		FinalURL:   finalURL,
-		Type:       contentType,
-		Headers:    responseHeaders(response.Header),
+		Provider:      ProviderTLS,
+		StatusCode:    response.StatusCode,
+		FinalURL:      finalURL,
+		Type:          contentType,
+		Headers:       responseHeaders(response.Header),
+		RedirectChain: chain,
 		Session: Session{
 			UserAgent: effectiveUserAgent,
 			Cookies:   portableCookies(client.GetCookies(parsedFinalURL), parsedFinalURL.Hostname()),
@@ -287,8 +303,12 @@ func (c *HTTPClient) client(target *url.URL, session Session, extra ...tlsclient
 	if session.Replayable() {
 		profile = profiles.Chrome_152
 	}
+	timeout := c.timeout
+	if timeout <= 0 {
+		timeout = DefaultHTTPTimeout
+	}
 	options := append([]tlsclient.HttpClientOption{
-		tlsclient.WithTimeoutSeconds(30),
+		tlsclient.WithTimeoutMilliseconds(int(timeout.Milliseconds())),
 		tlsclient.WithClientProfile(profile),
 		tlsclient.WithCookieJar(tlsclient.NewCookieJar()),
 	}, extra...)
@@ -379,7 +399,7 @@ func detectContentType(header string, path string) ContentType {
 		return ContentHTML
 	case mediaType == "application/pdf":
 		return ContentPDF
-	case strings.HasPrefix(mediaType, "text/") || mediaType == "application/json" || mediaType == "application/xml" || mediaType == "application/javascript" || mediaType == "application/x-javascript" || mediaType == "application/ecmascript":
+	case strings.HasPrefix(mediaType, "text/") || mediaType == "application/json" || mediaType == "application/xml" || strings.HasSuffix(mediaType, "+xml") || mediaType == "application/javascript" || mediaType == "application/x-javascript" || mediaType == "application/ecmascript":
 		return ContentText
 	default:
 		return ContentUnknown

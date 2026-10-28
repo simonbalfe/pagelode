@@ -10,7 +10,7 @@ func TestHTML(t *testing.T) {
 	t.Parallel()
 
 	raw := `<html><head><title>Example</title><meta name="description" content="A useful page"></head><body><nav>Skip me</nav><main><h1>Example heading</h1><p>` + strings.Repeat("Readable article sentence. ", 20) + `</p><a href="/about">About</a><a href="https://other.example/path">Other</a></main></body></html>`
-	result, err := ExtractHTML(raw, "https://example.com/page", ModeAuto)
+	result, err := ExtractHTML(raw, "https://example.com/page", MarkdownOptions{Mode: ModeAuto})
 	if err != nil {
 		t.Fatalf("HTML() error = %v", err)
 	}
@@ -33,7 +33,7 @@ func TestAutoModeKeepsContentOutsideTheReadableArticle(t *testing.T) {
 	t.Parallel()
 
 	raw := `<html><body><nav>Site menu</nav><main><article><h1>Deep dive</h1><p>` + repeated("The article body carries most of the text on this page.", 30) + `</p></article><figure><figcaption>Harbour at dawn, photographed in 1911</figcaption></figure><ol class="references"><li>Smith, Harbour Records, 1912</li></ol></main><aside>Related links</aside></body></html>`
-	auto, err := ExtractHTML(raw, "https://example.com/post", ModeAuto)
+	auto, err := ExtractHTML(raw, "https://example.com/post", MarkdownOptions{Mode: ModeAuto})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -47,7 +47,7 @@ func TestAutoModeKeepsContentOutsideTheReadableArticle(t *testing.T) {
 			t.Errorf("auto content kept boilerplate %q", unwanted)
 		}
 	}
-	article, err := ExtractHTML(raw, "https://example.com/post", ModeArticle)
+	article, err := ExtractHTML(raw, "https://example.com/post", MarkdownOptions{Mode: ModeArticle})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -60,7 +60,7 @@ func TestAutoModeFallsBackToTheArticleWhenCleaningRemovesIt(t *testing.T) {
 	t.Parallel()
 
 	raw := `<html><body><header><h1>Local encyclopedia</h1><p>` + repeated("The whole introduction lives inside the page header on this site.", 8) + `</p></header><div><p>Short note.</p></div></body></html>`
-	auto, err := ExtractHTML(raw, "https://example.com/", ModeAuto)
+	auto, err := ExtractHTML(raw, "https://example.com/", MarkdownOptions{Mode: ModeAuto})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -85,7 +85,7 @@ func TestCleanedPageKeepsContentThatOnlyLooksLikeChrome(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			result, err := ExtractHTML(`<html><body>`+test.body+`</body></html>`, "https://example.com/", ModeFull)
+			result, err := ExtractHTML(`<html><body>`+test.body+`</body></html>`, "https://example.com/", MarkdownOptions{Mode: ModeFull})
 			if err != nil {
 				t.Fatalf("ExtractHTML() error = %v", err)
 			}
@@ -108,7 +108,7 @@ func TestAutoModeKeepsEveryItemOnAListingPage(t *testing.T) {
 	}
 	raw := `<html><body><main><section><h2>Featured</h2><p>` + repeated("One long promotional paragraph that Readability mistakes for the article.", 6) + `</p></section><ul>` + items.String() + `</ul></main></body></html>`
 
-	auto, err := ExtractHTML(raw, "https://example.com/", ModeAuto)
+	auto, err := ExtractHTML(raw, "https://example.com/", MarkdownOptions{Mode: ModeAuto})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -117,7 +117,7 @@ func TestAutoModeKeepsEveryItemOnAListingPage(t *testing.T) {
 			t.Errorf("auto content lost %q", want)
 		}
 	}
-	article, err := ExtractHTML(raw, "https://example.com/", ModeArticle)
+	article, err := ExtractHTML(raw, "https://example.com/", MarkdownOptions{Mode: ModeArticle})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -136,7 +136,7 @@ func TestConsentDialogsAreNotMistakenForTheArticle(t *testing.T) {
 	dialog := `<div role="dialog" aria-modal="true"><h2>Your Privacy Settings</h2><p>` + repeated("We use cookies and similar technologies to personalise content and measure advertising.", 6) + `</p></div>`
 	raw := `<html><body>` + dialog + `<main><ul>` + items.String() + `</ul></main></body></html>`
 
-	result, err := ExtractHTML(raw, "https://example.com/", ModeAuto)
+	result, err := ExtractHTML(raw, "https://example.com/", MarkdownOptions{Mode: ModeAuto})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -153,7 +153,7 @@ func TestLargeAriaHiddenRegionsStayWhileDecorationsGo(t *testing.T) {
 
 	raw := `<html><body><main><span aria-hidden="true">decorative chevron</span><div aria-hidden="true"><h2>Interactive story</h2><p>` + repeated("The whole story is wrapped in an aria-hidden container by the page framework.", 6) + `</p></div></main></body></html>`
 
-	result, err := ExtractHTML(raw, "https://example.com/story", ModeFull)
+	result, err := ExtractHTML(raw, "https://example.com/story", MarkdownOptions{Mode: ModeFull})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -171,7 +171,7 @@ func TestRelativeAndFragmentLinksResolveAgainstThePageURL(t *testing.T) {
 	raw := `<html><body><article><h1>Reference</h1><p>` + repeated("A reference paragraph with enough words to be accepted as the article body.", 6) + `<a href="#cite_note-1">[1]</a> <a href="/other">Other page</a> <a href="https://elsewhere.example/x">External</a></p></article></body></html>`
 
 	for _, mode := range []Mode{ModeArticle, ModeFull} {
-		result, err := ExtractHTML(raw, "https://example.com/wiki/Page", mode)
+		result, err := ExtractHTML(raw, "https://example.com/wiki/Page", MarkdownOptions{Mode: mode})
 		if err != nil {
 			t.Fatalf("ExtractHTML(%s) error = %v", mode, err)
 		}
@@ -190,7 +190,7 @@ func TestTablesKeepTheirStructure(t *testing.T) {
 	t.Parallel()
 
 	raw := `<html><body><article><h1>Specs</h1><p>` + repeated("Intro text that makes the article long enough for extraction to accept it.", 6) + `</p><table><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody><tr><td>alpha</td><td>10</td></tr><tr><td>beta</td><td>20</td></tr></tbody></table></article></body></html>`
-	result, err := ExtractHTML(raw, "https://example.com/specs", ModeAuto)
+	result, err := ExtractHTML(raw, "https://example.com/specs", MarkdownOptions{Mode: ModeAuto})
 	if err != nil {
 		t.Fatalf("ExtractHTML() error = %v", err)
 	}
@@ -210,5 +210,39 @@ func TestParseModeRejectsUnknownModes(t *testing.T) {
 	}
 	if _, err := ParseMode("everything"); err == nil {
 		t.Error("ParseMode accepted an unknown mode")
+	}
+}
+
+func TestExtractHTMLKeepsImageAltAndChromeOnRequest(t *testing.T) {
+	t.Parallel()
+	raw := `<html><body><header><a href="/">Acme home</a><nav><a href="/pricing">Pricing</a><a href="/docs">Docs</a></nav></header><main><h1>Widgets</h1><img src="/w.png" alt="Blue widget on a desk"><p>` + repeated("Widgets make every desk tidier and calmer.", 8) + `</p></main><footer><p>Copyright Acme Ltd</p><img src="/badge.png" alt="Certified B Corp"></footer></body></html>`
+
+	plain, err := ExtractHTML(raw, "https://example.com/", MarkdownOptions{Mode: ModeAuto})
+	if err != nil {
+		t.Fatalf("ExtractHTML() error = %v", err)
+	}
+	for _, unwanted := range []string{"[img:", "## Header", "## Footer", "Copyright Acme"} {
+		if strings.Contains(plain.Content, unwanted) {
+			t.Errorf("default content contains %q: %q", unwanted, plain.Content)
+		}
+	}
+
+	kept, err := ExtractHTML(raw, "https://example.com/", MarkdownOptions{Mode: ModeAuto, ImageAlt: true, KeepChrome: true})
+	if err != nil {
+		t.Fatalf("ExtractHTML() error = %v", err)
+	}
+	if !strings.Contains(kept.Content, "[img: Blue widget on a desk]") {
+		t.Errorf("content lost the image alt: %q", kept.Content)
+	}
+	for _, want := range []string{"## Header\n\nAcme home | Pricing | Docs", "## Footer\n\nCopyright Acme Ltd | [img: Certified B Corp]"} {
+		if !strings.Contains(kept.Chrome, want) {
+			t.Errorf("chrome lost %q: %q", want, kept.Chrome)
+		}
+		if strings.Contains(kept.Content, want) {
+			t.Errorf("content holds chrome %q, so the character limit would cut it: %q", want, kept.Content)
+		}
+	}
+	if strings.Contains(kept.Content+kept.Chrome, "PAGELODEIMG") || strings.Contains(kept.Content, "](https://example.com/w.png)") {
+		t.Errorf("output kept an image token or Markdown image: %q %q", kept.Content, kept.Chrome)
 	}
 }

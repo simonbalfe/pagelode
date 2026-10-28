@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -519,5 +520,120 @@ func TestExtractRejectsScrollOutsideTheSupportedRange(t *testing.T) {
 	}
 	if _, err := service.Extract(context.Background(), "https://example.com", Options{Scroll: MaximumScrollSteps}); err != nil {
 		t.Errorf("Extract() rejected scroll %d: %v", MaximumScrollSteps, err)
+	}
+}
+
+type sequenceFetcher struct {
+	documents []Document
+	calls     int
+}
+
+func (s *sequenceFetcher) Fetch(context.Context, string, Session) (Document, error) {
+	document := s.documents[min(s.calls, len(s.documents)-1)]
+	s.calls++
+	return document, nil
+}
+
+func TestRetryAfterRetriesThePlainFetchOnce(t *testing.T) {
+	t.Parallel()
+	limited := Document{Provider: ProviderTLS, StatusCode: 429, FinalURL: "https://example.com/", Type: ContentHTML, HTML: "<html><body>slow down</body></html>", Headers: map[string]string{"retry-after": "0"}}
+	httpFetcher := &sequenceFetcher{documents: []Document{limited, usableDocument(ProviderTLS)}}
+	browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
+
+	result, err := testService(httpFetcher, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", DefaultOptions())
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if result.Provider != ProviderTLS || httpFetcher.calls != 2 || browserFetcher.calls != 0 {
+		t.Fatalf("provider %q with http:%d browser:%d calls, want tls after one retry", result.Provider, httpFetcher.calls, browserFetcher.calls)
+	}
+	if !strings.Contains(result.Attempts[0].Detail, "Retry-After") {
+		t.Errorf("first attempt detail = %q, want the Retry-After wait noted", result.Attempts[0].Detail)
+	}
+
+	stillLimited := &sequenceFetcher{documents: []Document{limited}}
+	result, err = testService(stillLimited, browserFetcher, nil, nil).Extract(context.Background(), "https://example.com", DefaultOptions())
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if stillLimited.calls != 2 || result.Provider != ProviderPatchright {
+		t.Errorf("provider %q after %d http calls, want one retry then the browser", result.Provider, stillLimited.calls)
+	}
+}
+
+func TestRetryAfterWaits(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	deadlined, cancel := context.WithDeadline(context.Background(), now.Add(10*time.Second))
+	defer cancel()
+	for _, test := range []struct {
+		name   string
+		ctx    context.Context
+		status int
+		header string
+		vendor string
+		want   time.Duration
+		ok     bool
+	}{
+		{name: "seconds", ctx: context.Background(), status: 429, header: "5", want: 5 * time.Second, ok: true},
+		{name: "capped", ctx: context.Background(), status: 503, header: "600", want: maxRetryAfter, ok: true},
+		{name: "date", ctx: context.Background(), status: 503, header: now.Add(20 * time.Second).Format(http.TimeFormat), want: 20 * time.Second, ok: true},
+		{name: "past date", ctx: context.Background(), status: 429, header: now.Add(-time.Minute).Format(http.TimeFormat), want: 0, ok: true},
+		{name: "beyond deadline", ctx: deadlined, status: 429, header: "30"},
+		{name: "missing header", ctx: context.Background(), status: 429},
+		{name: "invalid header", ctx: context.Background(), status: 429, header: "soon"},
+		{name: "other status", ctx: context.Background(), status: 500, header: "5"},
+		{name: "challenge", ctx: context.Background(), status: 503, header: "5", vendor: "cloudflare"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			document := Document{StatusCode: test.status, Headers: map[string]string{}}
+			if test.header != "" {
+				document.Headers["retry-after"] = test.header
+			}
+			got, ok := retryAfter(test.ctx, document, Verdict{Vendor: test.vendor}, now)
+			if got != test.want || ok != test.ok {
+				t.Errorf("retryAfter() = %s, %v; want %s, %v", got, ok, test.want, test.ok)
+			}
+		})
+	}
+}
+
+type toggleRecorder struct {
+	document Document
+	toggles  []bool
+}
+
+func (r *toggleRecorder) Fetch(ctx context.Context, _ string, _ Session) (Document, error) {
+	r.toggles = append(r.toggles, TogglesFrom(ctx))
+	return r.document, nil
+}
+
+func TestTogglesRenderInTheBrowserAndReturnVariants(t *testing.T) {
+	t.Parallel()
+	page := func(price string) string {
+		return `<html><body><main><h1>Pricing</h1><p>The team plan costs ` + price + ` and includes every feature this product offers to growing teams.</p></main></body></html>`
+	}
+	rendered := usableDocument(ProviderPatchright)
+	rendered.Variants = []Variant{{Label: "monthly", HTML: page("$10 per month")}, {Label: "annual", HTML: page("$100 per year")}}
+	httpFetcher := &stubFetcher{document: usableDocument(ProviderTLS)}
+	browserFetcher := &toggleRecorder{document: rendered}
+	routes := NewRoutes(time.Hour, nil)
+	service := NewService(httpFetcher, nil, browserFetcher, nil, routes, NewClearances(time.Hour))
+
+	options := DefaultOptions()
+	options.Toggles = true
+	result, err := service.Extract(context.Background(), "https://example.com", options)
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if result.Provider != ProviderPatchright || httpFetcher.calls != 0 || len(browserFetcher.toggles) != 1 || !browserFetcher.toggles[0] {
+		t.Fatalf("provider %q with http:%d browser toggles %v, want one toggled browser render", result.Provider, httpFetcher.calls, browserFetcher.toggles)
+	}
+	if len(result.Variants) != 2 || result.Variants[0].Label != "monthly" || !strings.Contains(result.Variants[0].Content, "$10 per month") || !strings.Contains(result.Variants[1].Content, "$100 per year") {
+		t.Errorf("variants = %+v, want monthly and annual Markdown", result.Variants)
+	}
+	if got, ok := routes.Preferred("example.com"); ok {
+		t.Errorf("route after a toggled render = %q, want none remembered", got)
 	}
 }

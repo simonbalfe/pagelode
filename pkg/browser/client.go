@@ -200,6 +200,7 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 		SettleChallenge: true,
 		BlockResources:  capture == nil && explore == nil,
 		Explore:         explore,
+		Toggles:         fetch.TogglesFrom(ctx),
 	}
 	if capture != nil {
 		request.Capture = &captureRequest{WaitMS: capture.WaitMS, MaxRequests: fetch.MaxCaptureRequests, MaxBodyBytes: fetch.MaxCaptureBodyBytes, MaxTotalBytes: fetch.MaxCaptureTotalBytes}
@@ -442,6 +443,7 @@ func document(response renderResponse, session fetch.Session) fetch.Document {
 		Session:      session,
 		Traffic:      response.Traffic,
 		ExploredURLs: response.ExploredURLs,
+		Variants:     response.Variants,
 	}
 }
 
@@ -453,6 +455,7 @@ type renderRequest struct {
 	SettleMS        int64           `json:"settle_ms"`
 	Cookies         []fetch.Cookie  `json:"cookies,omitempty"`
 	ProxyURL        string          `json:"proxy_url,omitempty"`
+	Toggles         bool            `json:"toggles,omitempty"`
 	SettleChallenge bool            `json:"settle_challenge"`
 	BlockResources  bool            `json:"block_resources,omitempty"`
 	Capture         *captureRequest `json:"capture,omitempty"`
@@ -488,6 +491,7 @@ type renderResponse struct {
 	Cookies      []fetch.Cookie    `json:"cookies"`
 	Traffic      *fetch.Capture    `json:"traffic,omitempty"`
 	ExploredURLs []string          `json:"explored_urls,omitempty"`
+	Variants     []fetch.Variant   `json:"variants,omitempty"`
 	Replay       replay            `json:"replay"`
 }
 

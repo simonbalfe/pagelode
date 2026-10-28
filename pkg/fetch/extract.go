@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/JohannesKaufmann/html-to-markdown"
 	"github.com/JohannesKaufmann/html-to-markdown/plugin"
 	"github.com/PuerkitoBio/goquery"
+	"golang.org/x/net/html"
 )
 
 const (
@@ -22,7 +25,20 @@ const (
 	boilerplateFormChars     = 500
 	maximumLinks             = 100
 	maximumStructuredChars   = 2_500
+	imageTokenFormat         = " PAGELODEIMG%dALT "
+	headerSelector           = "header,[role=banner],nav,[role=navigation]"
+	headerExcluded           = "footer,[role=contentinfo],main,[role=main],article"
+	footerSelector           = "footer,[role=contentinfo]"
+	footerExcluded           = "main,[role=main],article"
 )
+
+var imageToken = regexp.MustCompile(`PAGELODEIMG(\d+)ALT`)
+
+type MarkdownOptions struct {
+	Mode       Mode
+	ImageAlt   bool
+	KeepChrome bool
+}
 
 type Mode string
 
@@ -46,12 +62,13 @@ func ParseMode(value string) (Mode, error) {
 type Content struct {
 	Content            string
 	Links              []string
+	Chrome             string
 	Title              string
 	ReadableCharacters int
 	ScriptCount        int
 }
 
-func ExtractHTML(rawHTML string, baseURL string, mode Mode) (Content, error) {
+func ExtractHTML(rawHTML string, baseURL string, options MarkdownOptions) (Content, error) {
 	parsedURL, err := url.Parse(baseURL)
 	if err != nil {
 		return Content{}, fmt.Errorf("extract: parse base URL: %w", err)
@@ -63,7 +80,15 @@ func ExtractHTML(rawHTML string, baseURL string, mode Mode) (Content, error) {
 
 	removeOverlays(document)
 	title := normalized(document.Find("title").First().Text())
-	body, err := bodyMarkdown(document, parsedURL, mode)
+	var alts []string
+	if options.ImageAlt {
+		alts = tokenizeImages(document)
+	}
+	chrome := ""
+	if options.KeepChrome {
+		chrome = chromeSections(document)
+	}
+	body, err := bodyMarkdown(document, parsedURL, options.Mode)
 	if err != nil {
 		return Content{}, err
 	}
@@ -75,16 +100,87 @@ func ExtractHTML(rawHTML string, baseURL string, mode Mode) (Content, error) {
 			content += "\n\n" + body
 		}
 	}
+	content = tidy(content)
+	if alts != nil {
+		content = restoreImages(content, alts)
+		chrome = restoreImages(chrome, alts)
+	}
 
 	return Content{
-		Content:            tidy(content),
+		Content:            strings.TrimSpace(content),
 		Links:              sameSiteLinks(document, parsedURL),
+		Chrome:             chrome,
 		Title:              title,
 		ReadableCharacters: len([]rune(body)),
 		ScriptCount:        document.Find("script[src]").Length(),
 	}, nil
 }
 
+func tokenizeImages(document *goquery.Document) []string {
+	alts := []string{}
+	document.Find("img[alt]").Each(func(_ int, image *goquery.Selection) {
+		alt, _ := image.Attr("alt")
+		alt = normalized(alt)
+		if alt == "" {
+			return
+		}
+		image.ReplaceWithHtml(fmt.Sprintf(imageTokenFormat, len(alts)))
+		alts = append(alts, alt)
+	})
+	return alts
+}
+
+func restoreImages(content string, alts []string) string {
+	return imageToken.ReplaceAllStringFunc(content, func(token string) string {
+		index, err := strconv.Atoi(imageToken.FindStringSubmatch(token)[1])
+		if err != nil || index >= len(alts) {
+			return ""
+		}
+		return "[img: " + alts[index] + "]"
+	})
+}
+
+func chromeSections(document *goquery.Document) string {
+	var builder strings.Builder
+	if header := regionText(document, headerSelector, headerExcluded); header != "" {
+		builder.WriteString("\n\n## Header\n\n")
+		builder.WriteString(header)
+	}
+	if footer := regionText(document, footerSelector, footerExcluded); footer != "" {
+		builder.WriteString("\n\n## Footer\n\n")
+		builder.WriteString(footer)
+	}
+	return builder.String()
+}
+
+func regionText(document *goquery.Document, selector string, excluded string) string {
+	var pieces []string
+	seen := make(map[string]bool)
+	var walk func(*html.Node)
+	walk = func(node *html.Node) {
+		if node.Type == html.TextNode {
+			if piece := normalized(node.Data); piece != "" && !seen[piece] {
+				seen[piece] = true
+				pieces = append(pieces, piece)
+			}
+			return
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	document.Find(selector).Each(func(_ int, region *goquery.Selection) {
+		if region.ParentsFiltered(selector).Length() > 0 || region.ParentsFiltered(excluded).Length() > 0 {
+			return
+		}
+		clone := region.Clone()
+		clone.Find("script,style,noscript,svg,template,iframe").Remove()
+		for _, node := range clone.Nodes {
+			walk(node)
+		}
+	})
+	return strings.Join(pieces, " | ")
+}
 func bodyMarkdown(document *goquery.Document, baseURL *url.URL, mode Mode) (string, error) {
 	if mode == ModeFull {
 		return fullMarkdown(document, baseURL)

@@ -8,6 +8,7 @@ import { explorePage } from "./explore.ts";
 import { portableCookies, replayHeaders } from "./replay.ts";
 import { scrollToLoad } from "./scroll.ts";
 import type { RenderRequest, RenderResult } from "./schema.ts";
+import { captureToggles } from "./toggles.ts";
 
 const blockedResourceTypes: Record<string, true> = { image: true, media: true, font: true };
 const scrollDeadlineReserveMs = 2_000;
@@ -61,19 +62,24 @@ export async function renderPage(context: BrowserContext, input: RenderRequest, 
     }
     exploring = true;
     const exploredURLs = input.explore === undefined ? undefined : challenge === undefined ? await explorePage(page, input.explore, { deadline, quiet: (maxMs) => activity.quiet(maxMs), log }) : [];
+    const finalURL = page.url();
+    const title = await page.title();
+    const html = await page.content();
+    const variants = input.toggles && challenge === undefined ? await captureToggles(page, { deadline, quiet: (maxMs) => activity.quiet(maxMs), log }) : undefined;
     return {
       status_code: documentStatus || response?.status() || 0,
-      final_url: page.url(),
-      title: await page.title(),
-      html: await page.content(),
+      final_url: finalURL,
+      title,
+      html,
       user_agent: await page.evaluate(() => navigator.userAgent),
       headers: documentHeaders,
-      cookies: await portableCookies(context, [input.url, page.url()]),
+      cookies: await portableCookies(context, [input.url, finalURL]),
       replay: { headers: documentRequest === undefined ? {} : replayHeaders(await documentRequest.allHeaders()) },
       ...(challenge === undefined ? {} : { challenge }),
       ...(waitForMatched === undefined ? {} : { wait_for_matched: waitForMatched }),
       ...(capture === undefined ? {} : { traffic: await capture.finish() }),
       ...(exploredURLs === undefined ? {} : { explored_urls: exploredURLs }),
+      ...(variants === undefined ? {} : { variants }),
     };
   } finally {
     activity.stop();

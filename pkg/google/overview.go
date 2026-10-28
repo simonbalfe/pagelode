@@ -95,7 +95,7 @@ func readOverview(found page) (Overview, error) {
 	if err != nil {
 		return Overview{}, fmt.Errorf("google: render AI Overview: %w", err)
 	}
-	content, err := fetch.ExtractHTML(html, origin, fetch.ModeFull)
+	content, err := fetch.ExtractHTML(html, origin, fetch.MarkdownOptions{Mode: fetch.ModeFull})
 	if err != nil {
 		return Overview{}, fmt.Errorf("google: convert AI Overview: %w", err)
 	}

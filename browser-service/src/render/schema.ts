@@ -42,10 +42,11 @@ export const renderRequestSchema = z.object({
   explore: exploreSchema.optional(),
   scroll: scrollSchema.optional(),
   block_resources: z.boolean().default(false),
+  toggles: z.boolean().default(false),
   profile: optionalField(profileNameSchema),
   identity: optionalField(identityKeySchema),
-}).refine((request) => request.engine === "chrome" || (request.capture === undefined && request.explore === undefined && request.scroll === undefined && request.profile === undefined && request.identity === undefined), {
-  message: "lightpanda renders take no capture, explore, scroll, profile, or identity",
+}).refine((request) => request.engine === "chrome" || (request.capture === undefined && request.explore === undefined && request.scroll === undefined && !request.toggles && request.profile === undefined && request.identity === undefined), {
+  message: "lightpanda renders take no capture, explore, scroll, toggles, profile, or identity",
   path: ["engine"],
 });
 
@@ -86,6 +87,11 @@ export type Challenge =
   | { vendor: "recaptcha"; sitekey?: string; data_s?: string }
   | { vendor: "cloudflare" };
 
+export type Variant = {
+  label: string;
+  html: string;
+};
+
 export type RenderResult = {
   status_code: number;
   final_url: string;
@@ -99,4 +105,5 @@ export type RenderResult = {
   wait_for_matched?: boolean;
   traffic?: Traffic;
   explored_urls?: string[];
+  variants?: Variant[];
 };

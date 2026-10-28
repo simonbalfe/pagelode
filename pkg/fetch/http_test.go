@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -105,4 +106,39 @@ func hasCookie(cookies []Cookie, name string, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestFetchRecordsRedirectsAndReadsFeeds(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/old":
+			http.Redirect(w, r, "/moved", http.StatusMovedPermanently)
+		case "/moved":
+			http.Redirect(w, r, "/feed", http.StatusFound)
+		case "/feed":
+			w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+			_, _ = w.Write([]byte(`<rss><channel><title>News</title></channel></rss>`))
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		}
+	}))
+	defer server.Close()
+
+	document, err := NewHTTPClient("").Fetch(context.Background(), server.URL+"/old", Session{})
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	want := []string{server.URL + "/old", server.URL + "/moved", server.URL + "/feed"}
+	if strings.Join(document.RedirectChain, " ") != strings.Join(want, " ") {
+		t.Errorf("RedirectChain = %v, want %v", document.RedirectChain, want)
+	}
+	if document.Type != ContentText || !strings.Contains(document.Text, "<title>News</title>") {
+		t.Errorf("feed = type %q text %q, want the RSS as text", document.Type, document.Text)
+	}
+
+	if _, err := NewHTTPClient("").Fetch(context.Background(), server.URL+"/loop", Session{}); err == nil || !strings.Contains(err.Error(), "redirects") {
+		t.Errorf("Fetch(redirect loop) error = %v, want the redirect limit", err)
+	}
 }
