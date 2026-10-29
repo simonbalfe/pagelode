@@ -47,6 +47,7 @@ export type Config = {
   readonly lightpandaConcurrency: number;
   readonly profilesDirectory: string;
   readonly dataDirectory: string;
+  readonly sessionsDirectory: string;
   readonly debug: boolean;
 };
 
@@ -69,6 +70,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv): Config {
   if (parsed.BROWSER_SERVICE_TOKEN === "" && !["127.0.0.1", "::1", "localhost"].includes(host)) {
     throw new Error("BROWSER_SERVICE_TOKEN is required when BROWSER_SERVICE_HOST is not a loopback address");
   }
+  const dataDirectory = parsed.BROWSER_SERVICE_DATA_DIR || defaultDataDirectory();
   return {
     host,
     port: parsed.BROWSER_SERVICE_PORT,
@@ -88,7 +90,8 @@ export function loadConfig(environment: NodeJS.ProcessEnv): Config {
     lightpandaPath: parsed.BROWSER_SERVICE_LIGHTPANDA_PATH,
     lightpandaConcurrency: parsed.BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY,
     profilesDirectory: parsed.BROWSER_SERVICE_PROFILES_DIR || join(userConfigDirectory(), "pagelode", "profiles"),
-    dataDirectory: parsed.BROWSER_SERVICE_DATA_DIR || defaultDataDirectory(),
+    dataDirectory,
+    sessionsDirectory: join(dataDirectory, "sessions"),
     debug: parsed.BROWSER_SERVICE_DEBUG,
   };
 }

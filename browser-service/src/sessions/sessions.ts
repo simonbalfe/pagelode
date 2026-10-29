@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext } from "patchright";
 import { launchBrowser } from "../browser/launch.ts";
@@ -78,8 +77,9 @@ export class Sessions {
     let directory: string | undefined;
     let context: BrowserContext | undefined;
     try {
+      await mkdir(this.#config.sessionsDirectory, { recursive: true });
       directory = profile === undefined
-        ? await mkdtemp(join(tmpdir(), "browser-session-"))
+        ? await mkdtemp(join(this.#config.sessionsDirectory, "session-"))
         : await profileDirectory(this.#config.profilesDirectory, profile, request.create_profile);
       const id = randomBytes(16).toString("hex");
       const port = await freeDebuggingPort();

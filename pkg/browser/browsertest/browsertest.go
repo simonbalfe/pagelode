@@ -12,11 +12,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
 
-const startTimeout = 20 * time.Second
+const (
+	startTimeout = 20 * time.Second
+	stopTimeout  = 30 * time.Second
+)
 
 func Start(t testing.TB) string {
 	t.Helper()
@@ -42,10 +46,16 @@ func Start(t testing.TB) string {
 	exited := make(chan error, 1)
 	go func() { exited <- command.Wait() }()
 	t.Cleanup(func() {
-		if err := command.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		if err := command.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			t.Errorf("stop browser service: %v", err)
 		}
-		<-exited
+		select {
+		case <-exited:
+		case <-time.After(stopTimeout):
+			t.Errorf("browser service did not stop within %s", stopTimeout)
+			_ = command.Process.Kill()
+			<-exited
+		}
 	})
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	if err := waitHealthy(baseURL, exited); err != nil {

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, readlink, rm } from "node:fs/promises";
-import { hostname } from "node:os";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { BrowserContext } from "patchright";
 import { launchBrowser } from "../browser/launch.ts";
+import { killProfileOwner } from "../browser/reap.ts";
 import type { Persona } from "../browser/persona.ts";
 import type { Config } from "../config.ts";
 import { portableCookies } from "../render/replay.ts";
@@ -296,21 +296,5 @@ async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T
     return await Promise.race([promise, aborted]);
   } finally {
     signal.removeEventListener("abort", abort);
-  }
-}
-
-async function killProfileOwner(directory: string): Promise<void> {
-  const owner = await readlink(join(directory, "SingletonLock")).catch(() => "");
-  const separator = owner.lastIndexOf("-");
-  const pid = Number(owner.slice(separator + 1));
-  if (separator <= 0 || owner.slice(0, separator) !== hostname() || !Number.isInteger(pid) || pid <= 0) return;
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      return;
-    }
   }
 }
