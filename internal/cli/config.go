@@ -15,6 +15,7 @@ import (
 
 type Config struct {
 	Address             string
+	PprofAddr           string
 	BrowserURLs         []string
 	BrowserToken        string
 	BrowserSettle       time.Duration
@@ -143,6 +144,7 @@ func LoadConfig() (Config, error) {
 	}
 	return Config{
 		Address:             fmt.Sprintf(":%d", port),
+		PprofAddr:           os.Getenv("PAGELODE_PPROF_ADDR"),
 		BrowserURLs:         browserURLs,
 		BrowserToken:        os.Getenv("PAGELODE_BROWSER_TOKEN"),
 		BrowserSettle:       time.Duration(settleMS) * time.Millisecond,

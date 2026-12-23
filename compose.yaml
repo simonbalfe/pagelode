@@ -3,6 +3,9 @@ services:
     build: .
     environment:
       PORT: 8083
+      GOGC: ${GOGC:-50}
+      GOMEMLIMIT: ${GOMEMLIMIT:-}
+      PAGELODE_PPROF_ADDR: ${PAGELODE_PPROF_ADDR:-}
       PAGELODE_BROWSER_URL: http://browser:8090
       PAGELODE_BROWSER_TOKEN: ${BROWSER_SERVICE_TOKEN:?set BROWSER_SERVICE_TOKEN}
       PAGELODE_PROXY_URL: ${PAGELODE_PROXY_URL:-}
@@ -11,11 +14,20 @@ services:
       PAGELODE_DATABASE_URL: postgres://pagelode:${POSTGRES_PASSWORD:-pagelode}@postgres:5432/pagelode?sslmode=disable
     ports:
       - "8083:8083"
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     depends_on:
       postgres:
         condition: service_healthy
       browser:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
 
   postgres:
@@ -26,6 +38,11 @@ services:
       POSTGRES_DB: pagelode
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pagelode -d pagelode"]
       interval: 2s
@@ -49,6 +66,17 @@ services:
       - browser-data:/data
     shm_size: 1gb
     init: true
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
 volumes:

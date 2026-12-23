@@ -24,18 +24,22 @@ type Extractor interface {
 }
 
 type Options struct {
-	Owner            string
-	HTTPWorkers      int
-	BrowserWorkers   int
-	Lease            time.Duration
-	PageTimeout      time.Duration
-	HostConcurrency  int
-	Idle             time.Duration
-	UntilEmpty       bool
-	Progress         io.Writer
-	ProgressInterval time.Duration
-	Counts           func(context.Context) (Counts, error)
-	Color            bool
+	Owner             string
+	HTTPWorkers       int
+	BrowserWorkers    int
+	Lease             time.Duration
+	PageTimeout       time.Duration
+	HostConcurrency   int
+	Idle              time.Duration
+	UntilEmpty        bool
+	Progress          io.Writer
+	ProgressInterval  time.Duration
+	Counts            func(context.Context) (Counts, error)
+	Color             bool
+	CircuitBreaker    *BreakerThresholds
+	HeartbeatInterval time.Duration
+	OnHeartbeat       func(Heartbeat)
+	HardPool          *HardPoolWriter
 
 	hostBusyDelay     time.Duration
 	capacityDelay     time.Duration
@@ -46,6 +50,8 @@ type Stats struct {
 	Done         atomic.Int64
 	Dead         atomic.Int64
 	Failed       atomic.Int64
+	TimedOut     atomic.Int64
+	Panics       atomic.Int64
 	NeedsBrowser atomic.Int64
 	Deferred     atomic.Int64
 }
@@ -62,7 +68,7 @@ func (q *Queue) Run(ctx context.Context, extractor Extractor, sink *Writer, opti
 	}
 	runCtx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
-	r := &runner{q: q, extractor: extractor, sink: sink, options: options, stats: &Stats{}, hosts: newHostGate(options.HostConcurrency), fail: fail}
+	r := &runner{q: q, extractor: extractor, sink: sink, options: options, stats: &Stats{}, hosts: newHostGate(options.HostConcurrency), fail: fail, started: time.Now()}
 
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &httpWorker{r: r})
@@ -92,7 +98,9 @@ func (q *Queue) Run(ctx context.Context, extractor Extractor, sink *Writer, opti
 		return nil, errors.Join(fmt.Errorf("batch: start River client: %w", err), sink.Close())
 	}
 	stopProgress := r.reportProgress(runCtx)
+	stopHeartbeat := r.reportHeartbeat(runCtx)
 	r.wait(runCtx, client, watched)
+	stopHeartbeat()
 	stopProgress()
 
 	closeErr := sink.Close()
@@ -154,6 +162,9 @@ func (o Options) withDefaults() (Options, error) {
 	if o.ProgressInterval == 0 {
 		o.ProgressInterval = 10 * time.Second
 	}
+	if o.HeartbeatInterval == 0 {
+		o.HeartbeatInterval = 60 * time.Second
+	}
 	if o.hostBusyDelay == 0 {
 		o.hostBusyDelay = time.Second
 	}
@@ -180,6 +191,87 @@ type runner struct {
 	stats     *Stats
 	hosts     *hostGate
 	fail      context.CancelCauseFunc
+	started   time.Time
+}
+
+func safeExtract(call func() (fetch.Result, error)) (result fetch.Result, err error, panicked bool) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			panicked = true
+			err = fmt.Errorf("panic: %v", recovered)
+		}
+	}()
+	result, err = call()
+	return result, err, false
+}
+
+func (r *runner) checkBreaker() {
+	if r.options.CircuitBreaker == nil {
+		return
+	}
+	if err := CheckCircuitBreaker(r.stats.Snapshot(), *r.options.CircuitBreaker); err != nil {
+		r.fail(err)
+	}
+}
+
+func (r *runner) recordHardPool(url, stage, outcome string, status int, detail string) {
+	if r.options.HardPool == nil {
+		return
+	}
+	_ = r.options.HardPool.Record(HardPoolEntry{
+		URL:        url,
+		Stage:      stage,
+		Outcome:    outcome,
+		StatusCode: status,
+		Detail:     detail,
+	})
+}
+
+func (r *runner) reportHeartbeat(ctx context.Context) func() {
+	if r.options.OnHeartbeat == nil {
+		return func() {}
+	}
+	emit := func() {
+		elapsed := time.Since(r.started).Seconds()
+		snapshot := r.stats.Snapshot()
+		rate := 0.0
+		if elapsed > 0 && snapshot.Processed > 0 {
+			rate = float64(snapshot.Processed) / elapsed
+		}
+		r.options.OnHeartbeat(Heartbeat{
+			Owner:          r.options.Owner,
+			Done:           snapshot.Done,
+			Dead:           snapshot.Dead,
+			Failed:         snapshot.Failed,
+			TimedOut:       snapshot.TimedOut,
+			Panics:         r.stats.Panics.Load(),
+			NeedsBrowser:   r.stats.NeedsBrowser.Load(),
+			ElapsedSeconds: elapsed,
+			Rate:           rate,
+			UpdatedAt:      time.Now().UTC(),
+		})
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		ticker := time.NewTicker(r.options.HeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				emit()
+			case <-ctx.Done():
+				return
+			case <-stop:
+				return
+			}
+		}
+	})
+	return func() {
+		close(stop)
+		wg.Wait()
+		emit()
+	}
 }
 
 type httpWorker struct {
@@ -195,13 +287,28 @@ func (w *httpWorker) Work(ctx context.Context, job *river.Job[HTTPArgs]) error {
 	defer r.hosts.release(job.Args.Host)
 
 	pageCtx, cancel := context.WithTimeout(ctx, r.options.PageTimeout)
-	result, err := r.extractor.ExtractHTTP(pageCtx, job.Args.URL)
+	result, err, panicked := safeExtract(func() (fetch.Result, error) {
+		return r.extractor.ExtractHTTP(pageCtx, job.Args.URL)
+	})
+	timedOut := pageCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 	cancel()
 	if ctx.Err() != nil {
 		return r.snooze(0)
 	}
-	if err != nil {
+	if panicked {
+		r.stats.Panics.Add(1)
 		r.stats.Failed.Add(1)
+		r.recordHardPool(job.Args.URL, httpQueue, "panic", 0, err.Error())
+		r.checkBreaker()
+		return err
+	}
+	if err != nil {
+		if timedOut {
+			r.stats.TimedOut.Add(1)
+		}
+		r.stats.Failed.Add(1)
+		r.recordHardPool(job.Args.URL, httpQueue, "error", 0, err.Error())
+		r.checkBreaker()
 		return err
 	}
 	switch result.Outcome {
@@ -212,7 +319,13 @@ func (w *httpWorker) Work(ctx context.Context, job *river.Job[HTTPArgs]) error {
 	case fetch.OutcomeNeedsBrowser:
 		return r.handOff(ctx, job, result)
 	}
+	if timedOut {
+		r.stats.TimedOut.Add(1)
+	}
 	r.stats.Failed.Add(1)
+	output := outputOf(result)
+	r.recordHardPool(job.Args.URL, httpQueue, result.Outcome, output.StatusCode, describe(result))
+	r.checkBreaker()
 	return r.failure(ctx, result)
 }
 
@@ -229,16 +342,31 @@ func (w *browserWorker) Work(ctx context.Context, job *river.Job[BrowserArgs]) e
 	defer r.hosts.release(job.Args.Host)
 
 	pageCtx, cancel := context.WithTimeout(ctx, r.options.PageTimeout)
-	result, err := r.extractor.ExtractBrowser(pageCtx, job.Args.URL)
+	result, err, panicked := safeExtract(func() (fetch.Result, error) {
+		return r.extractor.ExtractBrowser(pageCtx, job.Args.URL)
+	})
+	timedOut := pageCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
 	cancel()
 	if ctx.Err() != nil {
 		return r.snooze(0)
+	}
+	if panicked {
+		r.stats.Panics.Add(1)
+		r.stats.Failed.Add(1)
+		r.recordHardPool(job.Args.URL, browserQueue, "panic", 0, err.Error())
+		r.checkBreaker()
+		return err
 	}
 	if errors.Is(err, fetch.ErrSaturated) || errors.Is(err, fetch.ErrUnavailable) {
 		return r.snooze(jittered(r.options.capacityDelay))
 	}
 	if err != nil {
+		if timedOut {
+			r.stats.TimedOut.Add(1)
+		}
 		r.stats.Failed.Add(1)
+		r.recordHardPool(job.Args.URL, browserQueue, "error", 0, err.Error())
+		r.checkBreaker()
 		return err
 	}
 	switch result.Outcome {
@@ -247,7 +375,13 @@ func (w *browserWorker) Work(ctx context.Context, job *river.Job[BrowserArgs]) e
 	case "dead":
 		return r.dead(ctx, result)
 	}
+	if timedOut {
+		r.stats.TimedOut.Add(1)
+	}
 	r.stats.Failed.Add(1)
+	output := outputOf(result)
+	r.recordHardPool(job.Args.URL, browserQueue, result.Outcome, output.StatusCode, describe(result))
+	r.checkBreaker()
 	return r.failure(ctx, result)
 }
 
@@ -270,11 +404,13 @@ func (r *runner) store(ctx context.Context, id int64, result fetch.Result) error
 		return err
 	}
 	r.stats.Done.Add(1)
+	r.checkBreaker()
 	return nil
 }
 
 func (r *runner) dead(ctx context.Context, result fetch.Result) error {
 	r.stats.Dead.Add(1)
+	r.checkBreaker()
 	if err := river.RecordOutput(ctx, outputOf(result)); err != nil {
 		return err
 	}

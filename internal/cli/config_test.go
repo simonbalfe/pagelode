@@ -102,3 +102,14 @@ func TestLoadKeepsProxyWithoutSession(t *testing.T) {
 		t.Fatalf("ProxyURL = %q, CapSolverProxyURL = %q, want both unchanged %q", got.ProxyURL, got.CapSolverProxyURL, proxy)
 	}
 }
+
+func TestLoadPprofAddr(t *testing.T) {
+	t.Setenv("PAGELODE_PPROF_ADDR", "127.0.0.1:6060")
+	got, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got.PprofAddr != "127.0.0.1:6060" {
+		t.Errorf("PprofAddr = %q, want 127.0.0.1:6060", got.PprofAddr)
+	}
+}

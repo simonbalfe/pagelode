@@ -28,6 +28,8 @@ type batchRunFlags struct {
 	lease            *time.Duration
 	pageTimeout      *time.Duration
 	progressInterval *time.Duration
+	circuitBreaker   *bool
+	hardPool         *string
 }
 
 func defineBatchRunFlags(flags *flag.FlagSet, configuration Config) batchRunFlags {
@@ -41,6 +43,8 @@ func defineBatchRunFlags(flags *flag.FlagSet, configuration Config) batchRunFlag
 		lease:            flags.Duration("lease", 10*time.Minute, "how long a running URL may go without finishing before another process takes it over"),
 		pageTimeout:      flags.Duration("page-timeout", 10*time.Second, "time budget for loading one URL in one stage; a page that takes longer fails without a retry"),
 		progressInterval: flags.Duration("progress-interval", 10*time.Second, "how often to print queue-wide progress to stderr"),
+		circuitBreaker:   flags.Bool("circuit-breaker", false, "abort the batch if failure, timeout, or dead rates exceed safety thresholds"),
+		hardPool:         flags.String("hard-pool", "", "optional JSONL file path to export failed, timed-out, or panicked URLs"),
 	}
 }
 
@@ -152,6 +156,20 @@ func batchRun(ctx context.Context, configuration Config, args []string, stdout, 
 	if err != nil {
 		return err
 	}
+	var hardPool *batch.HardPoolWriter
+	if *options.hardPool != "" {
+		hardPool, err = batch.NewHardPoolWriter(*options.hardPool)
+		if err != nil {
+			_ = sink.Close()
+			return err
+		}
+		defer hardPool.Close()
+	}
+	var breaker *batch.BreakerThresholds
+	if *options.circuitBreaker {
+		thresholds := batch.DefaultBreakerThresholds()
+		breaker = &thresholds
+	}
 
 	header := palette(stderr)
 	fmt.Fprintf(stderr, "%s  %d HTTP + %d browser workers  %s  %s\n", header("1", "pagelode batch"), *options.httpWorkers, browserWorkers, header("2", "writing to"), *options.out)
@@ -166,6 +184,8 @@ func batchRun(ctx context.Context, configuration Config, args []string, stdout, 
 		Progress:         stderr,
 		Color:            colorful(stderr),
 		ProgressInterval: *options.progressInterval,
+		CircuitBreaker:   breaker,
+		HardPool:         hardPool,
 		Counts: func(ctx context.Context) (batch.Counts, error) {
 			return batchCounts(ctx, app.store)
 		},

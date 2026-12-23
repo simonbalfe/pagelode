@@ -10,6 +10,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"os/signal"
 	"syscall"
 	"time"
@@ -56,6 +57,9 @@ func Run(args []string, stdout io.Writer, stderr io.Writer) error {
 	configuration, err := LoadConfig()
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
+	}
+	if configuration.PprofAddr != "" {
+		go startPprof(configuration.PprofAddr)
 	}
 	if args[0] == "emails" {
 		return emailsCommand(configuration, args[1:], stdout, stderr)
@@ -317,6 +321,17 @@ func (a *application) Close() {
 	if a.store != nil {
 		a.store.Close()
 	}
+}
+
+func startPprof(addr string) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	_ = server.ListenAndServe()
 }
 
 func attemptDetail(attempts []fetch.Attempt) string {
