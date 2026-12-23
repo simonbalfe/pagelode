@@ -9,7 +9,11 @@ import (
 	"sync"
 )
 
-const rotateAfterBlocks = 2
+const (
+	rotateAfterBlocks      = 2
+	maxTrackedBlockedHosts = 1024
+	maxProxiedHosts        = 100_000
+)
 
 type GenerationStore interface {
 	Generation(name string) (int, error)
@@ -20,6 +24,8 @@ type Identities struct {
 	template string
 	store    GenerationStore
 	slots    []identitySlot
+	mu       sync.Mutex
+	proxied  map[string]struct{}
 }
 
 type identitySlot struct {
@@ -34,7 +40,7 @@ func NewIdentities(proxyTemplate string, slots int, store GenerationStore) (*Ide
 		return nil, fmt.Errorf("browser identities: slots must be at least 1, got %d", slots)
 	}
 	base := "pl-" + shortHash(proxyTemplate)
-	identities := &Identities{template: proxyTemplate, store: store, slots: make([]identitySlot, slots)}
+	identities := &Identities{template: proxyTemplate, store: store, slots: make([]identitySlot, slots), proxied: make(map[string]struct{})}
 	for index := range identities.slots {
 		slot := &identities.slots[index]
 		slot.name = base
@@ -65,7 +71,34 @@ func (i *Identities) identity(host string) (int, string, string) {
 	slot.mu.Lock()
 	key := slot.keyLocked()
 	slot.mu.Unlock()
+	if !i.proxiedHost(host) {
+		return index, key, ""
+	}
 	return index, key, i.seededProxy(key)
+}
+
+func (i *Identities) Escalate(host string) bool {
+	if i.template == "" {
+		return false
+	}
+	host = strings.ToLower(host)
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if _, ok := i.proxied[host]; ok {
+		return false
+	}
+	if len(i.proxied) >= maxProxiedHosts {
+		clear(i.proxied)
+	}
+	i.proxied[host] = struct{}{}
+	return true
+}
+
+func (i *Identities) proxiedHost(host string) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	_, ok := i.proxied[strings.ToLower(host)]
+	return ok
 }
 
 func (i *Identities) slotFor(host string) int {
@@ -94,8 +127,14 @@ func (i *Identities) observe(key string, host string, blocked bool) (string, boo
 		delete(slot.blocks, host)
 		return "", false, nil
 	}
+	if !StickyProxy(i.template) {
+		return "", false, nil
+	}
+	if _, tracked := slot.blocks[host]; !tracked && len(slot.blocks) >= maxTrackedBlockedHosts {
+		clear(slot.blocks)
+	}
 	slot.blocks[host]++
-	if slot.blocks[host] < rotateAfterBlocks || !StickyProxy(i.template) {
+	if slot.blocks[host] < rotateAfterBlocks {
 		return "", false, nil
 	}
 	retired := key

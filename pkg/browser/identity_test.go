@@ -33,6 +33,7 @@ func TestRepeatedBlocksRotateToNewIdentityAndSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	identities.Escalate("shop.example")
 	ctx := context.Background()
 
 	fetchItem(t, client, ctx)
@@ -107,6 +108,7 @@ func TestIdentitiesMapHostsToStableSlots(t *testing.T) {
 	proxies := map[int]string{}
 	for index := range 64 {
 		host := fmt.Sprintf("host-%d.example", index)
+		identities.Escalate(host)
 		slot, key, proxyURL := identities.identity(host)
 		againSlot, againKey, againProxy := identities.identity(strings.ToUpper(host))
 		if againSlot != slot || againKey != key || againProxy != proxyURL {
@@ -177,6 +179,61 @@ func TestSingleSlotResumesLegacyGeneration(t *testing.T) {
 	}
 	if _, got, _ := identities.identity("shop.example"); got != base+"-g3" {
 		t.Errorf("key = %q, want %q", got, base+"-g3")
+	}
+}
+
+func TestBlockedHostTrackingIsBounded(t *testing.T) {
+	sticky, err := NewIdentities(stickyTemplate, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := NewIdentities("http://user:secret@proxy.example:1000", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, identities := range []*Identities{sticky, plain} {
+		for index := range 3 * maxTrackedBlockedHosts {
+			host := fmt.Sprintf("blocked-%d.example", index)
+			_, key, _ := identities.identity(host)
+			if _, _, err := identities.observe(key, host, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := len(identities.slots[0].blocks); got > maxTrackedBlockedHosts {
+			t.Errorf("tracked blocked hosts = %d, want at most %d", got, maxTrackedBlockedHosts)
+		}
+	}
+	if got := len(plain.slots[0].blocks); got != 0 {
+		t.Errorf("tracked blocked hosts without a sticky proxy = %d, want 0", got)
+	}
+}
+
+func TestHostsGoDirectUntilBlocked(t *testing.T) {
+	identities, err := NewIdentities(stickyTemplate, 2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := identities.ProxyFor("shop.example"); got != "" {
+		t.Fatalf("ProxyFor before a block = %q, want direct", got)
+	}
+	if !identities.Escalate("Shop.Example") {
+		t.Fatal("first Escalate = false, want true")
+	}
+	if identities.Escalate("shop.example") {
+		t.Error("second Escalate = true, want false so the caller retries once")
+	}
+	if got := identities.ProxyFor("shop.example"); !strings.HasPrefix(got, "http://user-") {
+		t.Errorf("ProxyFor after a block = %q, want a session proxy", got)
+	}
+	if got := identities.ProxyFor("other.example"); got != "" {
+		t.Errorf("ProxyFor another host = %q, want direct", got)
+	}
+	direct, err := NewIdentities("", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if direct.Escalate("shop.example") {
+		t.Error("Escalate without a proxy = true, want false")
 	}
 }
 

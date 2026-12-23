@@ -155,7 +155,7 @@ func wire(configuration Config, persistence *store.Store) (*application, error) 
 		emailFinder:    emails.New(emailLoader, extractLimiter, configuration.MaxConcurrency),
 		discoverer:     discovery.New(renderer).WithProxy(configuration.ProxyURL != ""),
 		google:         google.New(googleCookies, browser.NewOneOff(browserClient, captchaTasks, httpClient), httpClient, extractLimiter),
-		extractor:      extractor(configuration, httpClient, fetch.NewPlainClient(identities.ProxyFor), lightpanda, renderer, capSolverFetcher, routes, clearances),
+		extractor:      extractor(configuration, httpClient, fetch.NewPlainClient(identities.ProxyFor), lightpanda, renderer, capSolverFetcher, routes, clearances).WithProxyFallback(identities),
 		extractLimiter: extractLimiter,
 		routes:         routes,
 		store:          persistence,

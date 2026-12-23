@@ -52,6 +52,12 @@ async function stop(reason: string, code: number): Promise<void> {
   process.exit(code);
 }
 
+const closedTarget = /Protocol error \(|Target page, context or browser has been closed|Target closed|session closed|Browser has been closed|has been disconnected/;
+
+function survivable(error: unknown): boolean {
+  return error instanceof Error && closedTarget.test(error.message);
+}
+
 function crash(event: string, error: unknown): void {
   process.stderr.write(`${JSON.stringify({ component: "browser-service", event, message: error instanceof Error ? error.stack ?? error.message : String(error) })}\n`);
   void stop(event, 1);
@@ -59,4 +65,10 @@ function crash(event: string, error: unknown): void {
 
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(signal, () => void stop(signal, 0));
 process.on("uncaughtException", (error) => crash("uncaught_exception", error));
-process.on("unhandledRejection", (error) => crash("unhandled_rejection", error));
+process.on("unhandledRejection", (error) => {
+  if (survivable(error)) {
+    process.stderr.write(`${JSON.stringify({ component: "browser-service", event: "unhandled_rejection_survived", message: error instanceof Error ? error.message : String(error) })}\n`);
+    return;
+  }
+  crash("unhandled_rejection", error);
+});

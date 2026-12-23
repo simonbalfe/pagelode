@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -144,16 +143,14 @@ func (c *CapSolver) solveDataDome(ctx context.Context, targetURL string, bootstr
 	if err != nil {
 		return fetch.Session{}, err
 	}
-	solved, err := c.api.DataDome(ctx, DataDomeTask{CaptchaURL: captchaURL, UserAgent: bootstrap.Session.UserAgent, ProxyURL: c.proxyURL})
+	cookies, err := solveDataDome(ctx, c.api, DataDomeTask{CaptchaURL: captchaURL, UserAgent: bootstrap.Session.UserAgent, ProxyURL: c.proxyURL}, hostname(targetURL), hostname(pageURL))
 	if err != nil {
 		return fetch.Session{}, err
 	}
-	cookie, err := http.ParseSetCookie(solved)
-	if err != nil {
-		return fetch.Session{}, fmt.Errorf("capsolver: parse DataDome cookie: %w", err)
-	}
 	debug("challenge_solved", map[string]any{"vendor": fetch.VendorDataDome, "user_agent_major": chromeMajor(bootstrap.Session.UserAgent)})
-	return withCookies(bootstrap.Session, targetURL, map[string]string{cookie.Name: cookie.Value})
+	session := bootstrap.Session
+	session.Cookies = merge(session.Cookies, cookies)
+	return session, nil
 }
 
 func dataDomeCaptchaURL(html string, pageURL string) (string, error) {
@@ -174,9 +171,6 @@ func dataDomeCaptchaURL(html string, pageURL string) (string, error) {
 	}
 	if err := json.Unmarshal([]byte(strings.ReplaceAll(match[1], "'", `"`)), &config); err != nil {
 		return "", fmt.Errorf("capsolver: parse DataDome configuration: %w", err)
-	}
-	if config.Type == "bv" {
-		return "", errors.New("capsolver: DataDome has banned this IP (t=bv)")
 	}
 	host := config.Host
 	if host == "" {

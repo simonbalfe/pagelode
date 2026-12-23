@@ -2,6 +2,7 @@ import { chromium, type BrowserContext } from "patchright";
 import type { Config } from "../config.ts";
 import type { Log } from "../shared/log.ts";
 import { personaLaunch, resolvePersona, writePreferences, type Persona } from "./persona.ts";
+import { clearForeignProfileLock } from "./reap.ts";
 
 type PersistentContextOptions = NonNullable<Parameters<typeof chromium.launchPersistentContext>[1]>;
 type LaunchOptions = NonNullable<Parameters<typeof chromium.launch>[0]>;
@@ -26,6 +27,7 @@ export type LaunchedBrowser = {
 export async function launchBrowser(config: Config, log: Log, request: LaunchRequest): Promise<LaunchedBrowser> {
   const persona = await resolvePersona(request.proxyURL, log);
   await writePreferences(request.directory, persona, request.proxyURL !== undefined);
+  await clearForeignProfileLock(request.directory);
   const { env, args } = personaLaunch(persona);
   const userAgent = request.headless ? [`--user-agent=${await headedUserAgent(config)}`] : [];
   const options: PersistentContextOptions = {

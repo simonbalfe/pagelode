@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readlink } from "node:fs/promises";
+import { readlink, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -44,4 +44,11 @@ export async function killProfileOwner(directory: string): Promise<void> {
       return;
     }
   }
+}
+
+export async function clearForeignProfileLock(directory: string): Promise<void> {
+  const owner = await readlink(join(directory, "SingletonLock")).catch(() => "");
+  const separator = owner.lastIndexOf("-");
+  if (separator <= 0 || owner.slice(0, separator) === hostname()) return;
+  await Promise.all(["SingletonLock", "SingletonCookie", "SingletonSocket"].map((name) => rm(join(directory, name), { force: true })));
 }

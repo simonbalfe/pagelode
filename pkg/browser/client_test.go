@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -87,6 +88,7 @@ func TestRenderRequestBody(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			server, requests := fakeService(t, http.StatusOK, `{"status_code":200}`)
 			client := newClient(t, server.URL, "", "http://proxy:8080")
+			client.identities.Escalate("example.org")
 			ctx := context.Background()
 			session := fetch.Session{Cookies: cookies}
 			var err error
@@ -144,6 +146,7 @@ func TestExploreRequestAndResponse(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			server, requests := fakeService(t, http.StatusOK, `{"status_code":200,"final_url":"https://example.org/","html":"<a href=\"/p2\">2</a>","explored_urls":["https://example.org/tab","https://example.org/p2"]}`)
 			client := newClient(t, server.URL, "", "http://proxy:8080")
+			client.identities.Escalate("example.org")
 			cookies := []fetch.Cookie{{Name: "sid", Value: "1", Domain: "example.org", Path: "/"}}
 			document, err := client.Explore(context.Background(), "https://example.org/", fetch.Session{Cookies: cookies}, fetch.ExploreOptions{MaxClicks: test.maxClicks})
 			if err != nil {
@@ -277,6 +280,8 @@ func TestServiceErrors(t *testing.T) {
 		{name: "render failed", status: http.StatusBadGateway, body: `{"error":{"code":"render_failed","message":"net::ERR_NAME_NOT_RESOLVED"}}`, want: "patchright: render_failed: net::ERR_NAME_NOT_RESOLVED"},
 		{name: "profile missing", status: http.StatusNotFound, body: `{"error":{"code":"profile_not_found","message":"profile member does not exist"}}`, want: "patchright: profile_not_found: profile member does not exist"},
 		{name: "saturated", status: http.StatusTooManyRequests, body: `{"error":{"code":"saturated","message":"queue full"}}`, want: "patchright: saturated: queue full", saturated: true},
+		{name: "rate limited by something else", status: http.StatusTooManyRequests, body: `{"error":{"code":"render_failed","message":"upstream rate limit"}}`, want: "patchright: render_failed: upstream rate limit"},
+		{name: "undecodable 429", status: http.StatusTooManyRequests, body: `oops`, want: "patchright: http_429: Too Many Requests", saturated: true},
 		{name: "undecodable", status: http.StatusInternalServerError, body: `oops`, want: "patchright: http_500: Internal Server Error"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -387,6 +392,7 @@ func TestRenderWithoutReachableNodeIsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	client.recovery = 300 * time.Millisecond
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, attempt := range []string{"nodes refuse connections", "nodes already marked down"} {
@@ -451,5 +457,48 @@ func TestFetchSendsScrollOnlyWhenRequested(t *testing.T) {
 	scroll, ok := (<-requests).body["scroll"].(map[string]any)
 	if !ok || scroll["max_steps"] != float64(7) {
 		t.Errorf("scroll = %v, want max_steps 7", scroll)
+	}
+}
+
+func TestRenderWaitsForRestartedNode(t *testing.T) {
+	stopped := httptest.NewServer(http.NotFoundHandler())
+	address := stopped.Listener.Addr().String()
+	stopped.Close()
+	client, err := New([]string{"http://" + address}, "", 0, 1, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan *http.Server, 1)
+	go func() {
+		time.Sleep(1500 * time.Millisecond)
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			restarted <- nil
+			return
+		}
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/healthz" {
+				_, _ = w.Write([]byte(`{"ok":true}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"status_code":200}`))
+		})}
+		restarted <- server
+		_ = server.Serve(listener)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	document, err := client.Fetch(ctx, "https://example.org/", fetch.Session{})
+	if server := <-restarted; server != nil {
+		defer server.Close()
+	} else {
+		t.Skip("port was taken before the restart")
+	}
+	if err != nil {
+		t.Fatalf("Fetch() error = %v, want success once the node is back", err)
+	}
+	if document.StatusCode != http.StatusOK {
+		t.Errorf("StatusCode = %d, want 200", document.StatusCode)
 	}
 }

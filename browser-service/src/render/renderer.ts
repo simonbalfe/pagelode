@@ -81,6 +81,7 @@ export class Renderer {
 }
 
 async function closedWithin<T>(render: Promise<T>, signal: AbortSignal, wedged: () => void): Promise<T> {
+  render.catch(() => undefined);
   const { promise: abandoned, reject } = Promise.withResolvers<never>();
   let timer: NodeJS.Timeout | undefined;
   const abandon = (): void => {

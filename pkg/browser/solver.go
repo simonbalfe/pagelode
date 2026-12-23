@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 
@@ -56,18 +55,18 @@ func NewSolver(renderer Renderer, tasks Tasks, submitter Submitter) *Solver {
 }
 
 func (s *Solver) Fetch(ctx context.Context, targetURL string, session fetch.Session) (fetch.Document, error) {
-	return s.render(ctx, session, func(ctx context.Context, session fetch.Session) (fetch.Document, error) {
+	return s.render(ctx, targetURL, session, func(ctx context.Context, session fetch.Session) (fetch.Document, error) {
 		return s.renderer.Fetch(ctx, targetURL, session)
 	})
 }
 
 func (s *Solver) Capture(ctx context.Context, targetURL string, session fetch.Session, options fetch.CaptureOptions) (fetch.Document, error) {
-	return s.render(ctx, session, func(ctx context.Context, session fetch.Session) (fetch.Document, error) {
+	return s.render(ctx, targetURL, session, func(ctx context.Context, session fetch.Session) (fetch.Document, error) {
 		return s.renderer.Capture(ctx, targetURL, session, options)
 	})
 }
 
-func (s *Solver) render(ctx context.Context, session fetch.Session, load func(context.Context, fetch.Session) (fetch.Document, error)) (fetch.Document, error) {
+func (s *Solver) render(ctx context.Context, targetURL string, session fetch.Session, load func(context.Context, fetch.Session) (fetch.Document, error)) (fetch.Document, error) {
 	document, err := load(ctx, session)
 	if err != nil || s.tasks == nil || document.Challenge == nil {
 		return document, err
@@ -79,7 +78,7 @@ func (s *Solver) render(ctx context.Context, session fetch.Session, load func(co
 		}
 		return load(withAnswer(ctx, Answer{Vendor: document.Challenge.Vendor, Token: token}), session)
 	}
-	cookies, err := s.solve(ctx, document)
+	cookies, err := s.solve(ctx, targetURL, document)
 	if err != nil {
 		return fetch.Document{}, err
 	}
@@ -125,7 +124,7 @@ func (s *Solver) solveWidget(ctx context.Context, document fetch.Document) (stri
 	return token, nil
 }
 
-func (s *Solver) solve(ctx context.Context, document fetch.Document) ([]fetch.Cookie, error) {
+func (s *Solver) solve(ctx context.Context, targetURL string, document fetch.Document) ([]fetch.Cookie, error) {
 	challenge := document.Challenge
 	if challenge == nil {
 		return nil, nil
@@ -138,7 +137,7 @@ func (s *Solver) solve(ctx context.Context, document fetch.Document) ([]fetch.Co
 	case challenge.Vendor == fetch.ChallengeRecaptcha && googleSorry(document.FinalURL):
 		return s.solveGoogle(ctx, document, *challenge, location)
 	case challenge.Vendor == fetch.ChallengeDataDome:
-		return s.solveDataDome(ctx, document, *challenge, location)
+		return s.solveDataDome(ctx, targetURL, document, *challenge, location)
 	default:
 		return nil, nil
 	}
@@ -190,31 +189,19 @@ func (s *Solver) solveGoogle(ctx context.Context, document fetch.Document, chall
 	return granted, nil
 }
 
-func (s *Solver) solveDataDome(ctx context.Context, document fetch.Document, challenge fetch.Challenge, location *url.URL) ([]fetch.Cookie, error) {
-	captchaURL := challenge.URL
-	if captchaURL == "" || document.Session.ProxyURL == "" {
+func (s *Solver) solveDataDome(ctx context.Context, targetURL string, document fetch.Document, challenge fetch.Challenge, location *url.URL) ([]fetch.Cookie, error) {
+	if challenge.URL == "" || document.Session.ProxyURL == "" {
 		return nil, nil
 	}
-	captcha, err := url.Parse(captchaURL)
-	if err != nil {
-		return nil, fmt.Errorf("datadome captcha: parse captcha URL: %w", err)
-	}
-	if captcha.Query().Get("t") == "bv" {
-		return nil, nil
-	}
-	solved, err := s.tasks.DataDome(ctx, DataDomeTask{
-		CaptchaURL: captchaURL,
+	cookies, err := solveDataDome(ctx, s.tasks, DataDomeTask{
+		CaptchaURL: challenge.URL,
 		UserAgent:  document.Session.UserAgent,
 		ProxyURL:   document.Session.ProxyURL,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("datadome captcha: %w", err)
+	}, hostname(targetURL), location.Hostname())
+	if errors.Is(err, errDataDomeBanned) {
+		return nil, nil
 	}
-	cookie, err := http.ParseSetCookie(solved)
-	if err != nil {
-		return nil, fmt.Errorf("datadome captcha: parse solved cookie: %w", err)
-	}
-	return []fetch.Cookie{{Name: cookie.Name, Value: cookie.Value, Domain: location.Hostname(), Path: "/"}}, nil
+	return cookies, err
 }
 
 func formValues(form *goquery.Selection) url.Values {
@@ -243,20 +230,17 @@ func changedCookies(before []fetch.Cookie, after []fetch.Cookie) []fetch.Cookie 
 }
 
 func merge(base []fetch.Cookie, solved []fetch.Cookie) []fetch.Cookie {
-	merged := append([]fetch.Cookie(nil), base...)
-	indexes := make(map[string]int, len(merged))
-	for index, cookie := range merged {
-		indexes[cookie.Name] = index
-	}
+	replaced := make(map[string]bool, len(solved))
 	for _, cookie := range solved {
-		if index, ok := indexes[cookie.Name]; ok {
-			merged[index] = cookie
-			continue
-		}
-		indexes[cookie.Name] = len(merged)
-		merged = append(merged, cookie)
+		replaced[cookie.Name] = true
 	}
-	return merged
+	merged := make([]fetch.Cookie, 0, len(base)+len(solved))
+	for _, cookie := range base {
+		if !replaced[cookie.Name] {
+			merged = append(merged, cookie)
+		}
+	}
+	return append(merged, solved...)
 }
 
 func hasCookie(cookies []fetch.Cookie, name string) bool {

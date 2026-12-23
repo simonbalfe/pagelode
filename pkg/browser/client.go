@@ -23,8 +23,13 @@ const (
 	defaultTimeout   = 45 * time.Second
 	minimumTimeout   = time.Second
 	rotationTimeout  = 10 * time.Second
+	saturatedCode    = "saturated"
 	waitForTimeout   = 10 * time.Second
 	unhealthyFor     = 15 * time.Second
+	renderGrace      = 30 * time.Second
+	recoveryWait     = 20 * time.Second
+	recoveryPoll     = time.Second
+	healthTimeout    = 2 * time.Second
 
 	maxPendingRetirements = 64
 
@@ -39,6 +44,7 @@ type Client struct {
 	identities  *Identities
 	http        *http.Client
 	blockAssets bool
+	recovery    time.Duration
 
 	nextSession atomic.Uint64
 
@@ -112,6 +118,7 @@ func New(baseURLs []string, token string, settle time.Duration, nodeSlots int, l
 		settle:     settle,
 		identities: identities,
 		http:       &http.Client{},
+		recovery:   recoveryWait,
 		sessions:   make(map[string]openSession),
 	}, nil
 }
@@ -254,6 +261,9 @@ func (c *Client) render(ctx context.Context, targetURL string, session fetch.Ses
 func (c *Client) renderAnywhere(ctx context.Context, preferred int, request renderRequest, response *renderResponse) (*node, error) {
 	first, ok := c.healthyFrom(preferred)
 	if !ok {
+		first, ok = c.awaitRecovery(ctx, preferred)
+	}
+	if !ok {
 		return nil, fmt.Errorf("patchright: every browser service node is unavailable: %w", fetch.ErrUnavailable)
 	}
 	err := c.renderOn(ctx, c.nodes[first], request, response)
@@ -262,6 +272,9 @@ func (c *Client) renderAnywhere(ctx context.Context, preferred int, request rend
 		return c.nodes[first], err
 	}
 	second, ok := c.healthyFrom(first + 1)
+	if !ok {
+		second, ok = c.awaitRecovery(ctx, first)
+	}
 	if !ok {
 		return nil, fmt.Errorf("%w: %w", err, fetch.ErrUnavailable)
 	}
@@ -290,7 +303,9 @@ func (c *Client) renderOn(ctx context.Context, target *node, request renderReque
 	if limit := timeout.Milliseconds(); request.TimeoutMS == 0 || request.TimeoutMS > limit {
 		request.TimeoutMS = limit
 	}
-	return c.do(ctx, target, http.MethodPost, "/v1/render", request, response)
+	requestContext, cancel := context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond+renderGrace)
+	defer cancel()
+	return c.do(requestContext, target, http.MethodPost, "/v1/render", request, response)
 }
 
 func renderTimeout(ctx context.Context) (time.Duration, error) {
@@ -314,6 +329,46 @@ func (c *Client) healthyFrom(start int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func (c *Client) awaitRecovery(ctx context.Context, start int) (int, bool) {
+	deadline := time.Now().Add(c.recovery)
+	if limit, ok := ctx.Deadline(); ok && limit.Add(-minimumTimeout).Before(deadline) {
+		deadline = limit.Add(-minimumTimeout)
+	}
+	ticker := time.NewTicker(recoveryPoll)
+	defer ticker.Stop()
+	for time.Now().Before(deadline) {
+		for offset := range len(c.nodes) {
+			index := (start + offset) % len(c.nodes)
+			if c.healthy(ctx, c.nodes[index]) {
+				c.nodes[index].downUntil.Store(0)
+				return index, true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return 0, false
+		case <-ticker.C:
+		}
+	}
+	return 0, false
+}
+
+func (c *Client) healthy(ctx context.Context, target *node) bool {
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.baseURL+"/healthz", nil)
+	if err != nil {
+		return false
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return response.StatusCode == http.StatusOK
 }
 
 func (c *Client) observe(ctx context.Context, served *node, key string, host string, document fetch.Document) {
@@ -428,11 +483,14 @@ func hostname(targetURL string) string {
 
 func serviceError(status int, data []byte) error {
 	var envelope errorEnvelope
+	saturated := status == http.StatusTooManyRequests
 	if err := json.Unmarshal(data, &envelope); err != nil || envelope.Error.Code == "" {
 		envelope.Error = errorBody{Code: "http_" + fmt.Sprint(status), Message: http.StatusText(status)}
+	} else {
+		saturated = envelope.Error.Code == saturatedCode
 	}
 	err := fmt.Errorf("patchright: %s: %s", envelope.Error.Code, envelope.Error.Message)
-	if status == http.StatusTooManyRequests {
+	if saturated {
 		return fmt.Errorf("%w: %w", err, fetch.ErrSaturated)
 	}
 	return err
