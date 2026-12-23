@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	wappalyzer "github.com/projectdiscovery/wappalyzergo"
+	"github.com/simonbalfe/pagelode/pkg/textmatch"
 	"golang.org/x/net/html"
 )
 
@@ -188,7 +189,7 @@ func codeCorpus(input Input) string {
 		builder.WriteString("<script src=" + host + "> ")
 	}
 	if input.HTML == "" {
-		return strings.ToLower(builder.String())
+		return textmatch.Fold(builder.String())
 	}
 	raw := input.HTML
 	if len(raw) > maxCorpusBytes {
@@ -196,10 +197,13 @@ func codeCorpus(input Input) string {
 	}
 	root, err := html.Parse(strings.NewReader(raw))
 	if err != nil {
-		return strings.ToLower(builder.String())
+		return textmatch.Fold(builder.String())
 	}
 	var walk func(node *html.Node)
 	walk = func(node *html.Node) {
+		if node == nil {
+			return
+		}
 		if node.Type == html.ElementNode {
 			builder.WriteString("<" + node.Data)
 			for _, attr := range node.Attr {
@@ -220,7 +224,7 @@ func codeCorpus(input Input) string {
 		}
 	}
 	walk(root)
-	return strings.ToLower(builder.String())
+	return textmatch.Fold(builder.String())
 }
 
 func snippet(text string, start int, end int) string {

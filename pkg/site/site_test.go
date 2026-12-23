@@ -28,16 +28,44 @@ func TestRedirectType(t *testing.T) {
 
 func TestParkingHost(t *testing.T) {
 	cases := map[string]string{
-		"https://www.hugedomains.com/domain_profile.cfm?d=x.com": "hugedomains",
-		"https://forsale.godaddy.com/forsale/x.com":              "godaddy",
-		"https://www.godaddy.com/domainsearch/find?domain=x.com": "godaddy",
-		"https://www.godaddy.com/hosting":                        "",
-		"https://example.com/":                                   "",
+		"https://www.expireddomains.com/domain/acmewidgets.com":    "expireddomains",
+		"https://sedo.com/search/details/?domain=acmewidgets.com":  "sedo",
+		"https://www.hugedomains.com/domain_profile.cfm?d=x.com":   "hugedomains",
+		"https://forsale.godaddy.com/forsale/x.com":                "godaddy",
+		"https://www.godaddy.com/domainsearch/find?domain=x.com":   "godaddy",
+		"https://www.buydomains.com/lander/acmewidgets.com":        "buydomains",
+		"https://www.squadhelp.com/name/acmewidgets.com":           "squadhelp",
+		"https://www.domainmarket.com/buynow/acmewidgets.com":      "domainmarket",
+		"https://www.brandbucket.com/names/acmewidgets":            "brandbucket",
+		"https://www.godaddy.com/hosting":                          "",
+		"https://notsedo.com/":                                     "",
+		"https://example.com/":                                     "",
 	}
 	for raw, want := range cases {
 		got, ok := parkingHost(raw)
 		if got != want || ok != (want != "") {
 			t.Errorf("parkingHost(%s) = %q, %v, want %q", raw, got, ok, want)
+		}
+	}
+}
+
+func TestLinkInBioHost(t *testing.T) {
+	cases := []struct {
+		url  string
+		want bool
+	}{
+		{"https://linktr.ee/acmewidgets", true},
+		{"https://www.linktr.ee/acmewidgets", true},
+		{"https://beacons.ai/acmewidgets", true},
+		{"https://acmewidgets.bio.link/", true},
+		{"https://hoo.be/acmewidgets", true},
+		{"https://acmewidgets.com/", false},
+		{"https://linktree-acme.com/", false},
+		{"https://shop.acmewidgets.com/linktr.ee", false},
+	}
+	for _, tc := range cases {
+		if got := linkInBioHost(tc.url); got != tc.want {
+			t.Errorf("linkInBioHost(%q) = %v, want %v", tc.url, got, tc.want)
 		}
 	}
 }
@@ -76,15 +104,18 @@ func TestPlaceholderState(t *testing.T) {
 }
 
 func TestChallenge(t *testing.T) {
-	blocked := challenge(fetch.Document{StatusCode: 403, Type: fetch.ContentHTML, HTML: `<title>Attention Required! | Cloudflare</title><body>Sorry, you have been blocked</body>`})
+	doc1 := fetch.Document{StatusCode: 403, Type: fetch.ContentHTML, HTML: `<title>Attention Required! | Cloudflare</title><body>Sorry, you have been blocked</body>`}
+	blocked := challenge(doc1, parse(doc1.HTML))
 	if !blocked.found || blocked.vendor != "cloudflare" {
 		t.Errorf("cloudflare block = %+v", blocked)
 	}
-	interstitial := challenge(fetch.Document{StatusCode: 200, Type: fetch.ContentHTML, HTML: `<title>Just a moment...</title>`})
+	doc2 := fetch.Document{StatusCode: 200, Type: fetch.ContentHTML, HTML: `<title>Just a moment...</title>`}
+	interstitial := challenge(doc2, parse(doc2.HTML))
 	if !interstitial.found || interstitial.vendor != "cloudflare" {
 		t.Errorf("cloudflare interstitial = %+v", interstitial)
 	}
-	page := challenge(fetch.Document{StatusCode: 200, Type: fetch.ContentHTML, HTML: `<title>Acme</title><body><p>` + strings.Repeat("Widgets for every workshop. ", 80) + `</p><form><div class="g-recaptcha"></div></form><a href="/a">a</a><a href="/b">b</a><a href="/c">c</a><a href="/d">d</a><a href="/e">e</a></body>`})
+	doc3 := fetch.Document{StatusCode: 200, Type: fetch.ContentHTML, HTML: `<title>Acme</title><body><p>` + strings.Repeat("Widgets for every workshop. ", 80) + `</p><form><div class="g-recaptcha"></div></form><a href="/a">a</a><a href="/b">b</a><a href="/c">c</a><a href="/d">d</a><a href="/e">e</a></body>`}
+	page := challenge(doc3, parse(doc3.HTML))
 	if page.found {
 		t.Errorf("contact form captcha reported as challenge: %+v", page)
 	}

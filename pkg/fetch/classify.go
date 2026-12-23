@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/simonbalfe/pagelode/pkg/textmatch"
 )
 
 type Kind string
@@ -29,12 +30,27 @@ type Verdict struct {
 
 var (
 	patterns           = MustLoadSignatures()
-	javascriptRequired = regexp.MustCompile(`(?i)enable javascript|javascript (?:is )?required|requires javascript|javascript to run`)
-	domMutation        = regexp.MustCompile(`(?i)(?:appendChild|replaceChildren|insertAdjacentHTML|createElement|document\.write)\s*\(`)
-	streamedAppData    = regexp.MustCompile(`self\.__next_f|window\.__NUXT__`)
+	javascriptRequired = regexp.MustCompile(`(?i)enable javascript|javascript (?:is )?(?:required|disabled|turned off)|requires javascript|need(?:s)? javascript|turn on javascript|javascript to (?:run|view|use)|activate javascript|javascript must be enabled|without javascript`)
+	domMutation        = textmatch.MustCompile(`(?i)(?:appendChild|replaceChildren|insertAdjacentHTML|createElement|document\.write)\s*\(`)
+	streamedAppData    = textmatch.MustCompile(`self\.__next_f|window\.__NUXT__`)
 )
 
+func NoscriptRequiresJS(text string) string {
+	return javascriptRequired.FindString(text)
+}
+
+func matchesText(pattern textmatch.Pattern, text string) bool {
+	return pattern.MatchString(text, textmatch.Fold(text))
+}
+
 const clientAppSelector = "#__NEXT_DATA__,#__NUXT_DATA__,[data-reactroot],[data-react-root],#__next,#__nuxt,#root,#app,react-app,react-partial,astro-island,[ng-version]"
+
+func (document Document) Classification() Verdict {
+	if document.Verdict != nil {
+		return *document.Verdict
+	}
+	return Classify(document)
+}
 
 func Classify(document Document) Verdict {
 	verdict := classify(document)
@@ -59,8 +75,10 @@ func classify(document Document) Verdict {
 	}
 
 	html := document.HTML
+	scanned := first(html, 500_000)
+	foldedScan := textmatch.Fold(scanned)
 	for _, candidate := range patterns.Blocks {
-		if candidate.Value.MatchString(first(html, 500_000)) {
+		if candidate.Matches(scanned, foldedScan) {
 			return Verdict{Kind: Blocked, Reason: candidate.Label, Vendor: candidate.Vendor}
 		}
 	}
@@ -92,8 +110,9 @@ func classify(document Document) Verdict {
 	visibleLength := len([]rune(visible))
 	signalText := first(html, 30_000)
 	if visibleLength < 2_500 {
+		foldedSignal := textmatch.Fold(signalText)
 		for _, candidate := range patterns.ShortBlocks {
-			if candidate.Value.MatchString(signalText) {
+			if candidate.Matches(signalText, foldedSignal) {
 				return Verdict{Kind: Blocked, Reason: candidate.Label, Vendor: candidate.Vendor, VisibleText: visibleLength}
 			}
 		}
@@ -107,7 +126,7 @@ func classify(document Document) Verdict {
 
 	score := 0
 	reasons := make([]string, 0, 4)
-	if javascriptRequired.MatchString(parsed.Find("noscript").Text()) {
+	if NoscriptRequiresJS(parsed.Find("noscript").Text()) != "" {
 		score += 10
 		reasons = append(reasons, "noscript requires JavaScript")
 	}
@@ -124,7 +143,7 @@ func classify(document Document) Verdict {
 		score += 6
 		reasons = append(reasons, fmt.Sprintf("%d scripts with little visible content", scriptCount))
 	}
-	if domMutation.MatchString(parsed.Find("script:not([src])").Text()) && visibleLength < 500 {
+	if visibleLength < 500 && matchesText(domMutation, parsed.Find("script:not([src])").Text()) {
 		score += 5
 		reasons = append(reasons, "inline DOM mutation")
 	}
@@ -144,7 +163,7 @@ func classify(document Document) Verdict {
 	if reason, ok := deadTitle(document, parsed); ok {
 		return Verdict{Kind: Dead, Reason: reason, RenderScore: score, VisibleText: visibleLength}
 	}
-	clientApp := parsed.Find(clientAppSelector).Length() > 0 || streamedAppData.MatchString(parsed.Find("script:not([src])").Text())
+	clientApp := parsed.Find(clientAppSelector).Length() > 0 || matchesText(streamedAppData, parsed.Find("script:not([src])").Text())
 	return Verdict{Kind: Accept, Reason: "usable HTML", RenderScore: score, VisibleText: visibleLength, ClientApp: clientApp}
 }
 
@@ -166,7 +185,7 @@ func challengeSignal(document Document) (string, string, bool) {
 		return fmt.Sprintf("%s challenge remained after browser settling", document.Challenge.Vendor), string(document.Challenge.Vendor), true
 	}
 	for _, header := range patterns.ChallengeHeaders {
-		if strings.Contains(strings.ToLower(headerValue(document.Headers, header.Name)), header.Value) {
+		if strings.Contains(strings.ToLower(HeaderValue(document.Headers, header.Name)), header.Value) {
 			return header.Label, header.Vendor, true
 		}
 	}
@@ -178,7 +197,7 @@ func challengeSignal(document Document) (string, string, bool) {
 	return "", "", false
 }
 
-func headerValue(headers map[string]string, name string) string {
+func HeaderValue(headers map[string]string, name string) string {
 	value, _ := headerLookup(headers, name)
 	return value
 }

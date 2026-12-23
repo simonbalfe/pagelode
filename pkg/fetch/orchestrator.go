@@ -137,6 +137,10 @@ type ChallengeSolver interface {
 	Solves(vendor string) bool
 }
 
+type ProxyFallback interface {
+	Escalate(host string) bool
+}
+
 type Result struct {
 	URL           string           `json:"url"`
 	FinalURL      string           `json:"finalUrl,omitempty"`
@@ -168,6 +172,7 @@ type Service struct {
 	routes     *Routes
 	clearances *Clearances
 	resolver   *Resolver
+	proxy      ProxyFallback
 }
 
 func NewService(httpFetcher Fetcher, plainFetcher Fetcher, lightpandaFetcher Fetcher, browserFetcher Fetcher, capSolverFetcher Fetcher, routes *Routes, clearances *Clearances) *Service {
@@ -187,8 +192,13 @@ func (s *Service) WithResolver(resolver *Resolver) *Service {
 	return s
 }
 
+func (s *Service) WithProxyFallback(proxy ProxyFallback) *Service {
+	s.proxy = proxy
+	return s
+}
+
 func (s *Service) checkDNS(ctx context.Context, state *runState) (Result, bool) {
-	if s.resolver == nil {
+	if s.resolver == nil || state.dns != nil {
 		return Result{}, false
 	}
 	started := time.Now()
@@ -208,70 +218,120 @@ func (s *Service) checkDNS(ctx context.Context, state *runState) (Result, bool) 
 
 func (s *Service) Extract(ctx context.Context, input string, options Options) (Result, error) {
 	ctx = WithBlockAssets(ctx, options.BlockAssets)
+	return s.extractWithOptions(ctx, input, options, s.fullExtract)
+}
+
+func (s *Service) ExtractHTTP(ctx context.Context, input string) (Result, error) {
+	return s.extractWithOptions(ctx, input, DefaultOptions(), s.httpOnly)
+}
+
+func (s *Service) ExtractBrowser(ctx context.Context, input string) (Result, error) {
+	return s.extractWithOptions(ctx, input, DefaultOptions(), s.browserStages)
+}
+
+func (s *Service) extractWithOptions(ctx context.Context, input string, options Options, run func(context.Context, *runState) (Result, error)) (Result, error) {
 	state, err := newRunState(input, options)
 	if err != nil {
 		return Result{}, err
 	}
-	if result, done := s.checkDNS(ctx, &state); done {
+	result, err := run(ctx, &state)
+	if err != nil || !s.retryThroughProxy(state, result) {
+		return result, err
+	}
+	retry, err := newRunState(input, options)
+	if err != nil {
+		return result, nil
+	}
+	retry.dns = state.dns
+	retry.plain = state.plain
+	retry.redirectChain = state.redirectChain
+	retry.attempts = state.attempts
+	retry.markLastAttempt(retry.attempts[len(retry.attempts)-1].Outcome, retry.attempts[len(retry.attempts)-1].Detail+"; retrying through the proxy")
+	return run(ctx, &retry)
+}
+
+func (s *Service) retryThroughProxy(state runState, result Result) bool {
+	if s.proxy == nil || !state.blocked || result.Outcome == "ok" || result.Outcome == "dead" || len(state.attempts) == 0 {
+		return false
+	}
+	return s.proxy.Escalate(state.host)
+}
+
+func (s *Service) fullExtract(ctx context.Context, state *runState) (Result, error) {
+	if result, done := s.checkDNS(ctx, state); done {
 		return result, nil
 	}
 	if state.toggles || state.engine == EngineBrowser {
-		return s.tryPatchright(ctx, &state, Session{})
+		return s.tryPatchright(ctx, state, Session{})
 	}
-	result, session, done, err := s.httpStage(ctx, &state)
+	result, session, done, err := s.httpStage(ctx, state)
 	if done || err != nil {
 		return result, err
 	}
+	if state.engine != EngineHTTP && state.blocked && s.proxy != nil && s.proxy.Escalate(state.host) {
+		if len(state.attempts) > 0 {
+			state.markLastAttempt(state.attempts[len(state.attempts)-1].Outcome, state.attempts[len(state.attempts)-1].Detail+"; retrying through the proxy")
+		}
+		state.blocked = false
+		result, session, done, err = s.httpStage(ctx, state)
+		if done || err != nil {
+			return result, err
+		}
+	}
 	if state.engine == EngineHTTP {
 		if state.provisional != nil {
-			return provisionalResult(state), nil
+			return provisionalResult(*state), nil
 		}
-		return needsBrowserResult(state), nil
+		return needsBrowserResult(*state), nil
 	}
-	if result, done := s.tryLightpanda(ctx, &state, session); done {
+	if result, done := s.tryLightpanda(ctx, state, session); done {
 		return result, nil
 	}
-	if result, done := s.trySolverFirst(ctx, &state, session); done {
+	if result, done := s.trySolverFirst(ctx, state, session); done {
 		return result, nil
 	}
-	return s.tryPatchright(ctx, &state, session)
+	return s.tryPatchright(ctx, state, session)
 }
 
-func (s *Service) ExtractHTTP(ctx context.Context, input string) (Result, error) {
-	state, err := newRunState(input, DefaultOptions())
-	if err != nil {
-		return Result{}, err
-	}
-	if result, done := s.checkDNS(ctx, &state); done {
+func (s *Service) httpOnly(ctx context.Context, state *runState) (Result, error) {
+	if result, done := s.checkDNS(ctx, state); done {
 		return result, nil
 	}
-	result, _, done, err := s.httpStage(ctx, &state)
+	result, _, done, err := s.httpStage(ctx, state)
 	if done || err != nil {
 		return result, err
 	}
 	if state.provisional != nil && !state.provisional.thin {
-		return provisionalResult(state), nil
+		return provisionalResult(*state), nil
 	}
-	return needsBrowserResult(state), nil
+	return needsBrowserResult(*state), nil
 }
 
-func (s *Service) ExtractBrowser(ctx context.Context, input string) (Result, error) {
-	state, err := newRunState(input, DefaultOptions())
-	if err != nil {
-		return Result{}, err
-	}
-	if result, done := s.checkDNS(ctx, &state); done {
+func (s *Service) browserStages(ctx context.Context, state *runState) (Result, error) {
+	if result, done := s.checkDNS(ctx, state); done {
 		return result, nil
 	}
 	state.deferOnCapacity = true
-	return s.tryPatchright(ctx, &state, Session{})
+	state.lightweight = !s.routedToPatchright(state.host)
+	if result, done := s.tryLightpanda(ctx, state, Session{}); done {
+		return result, nil
+	}
+	if result, done := s.trySolverFirst(ctx, state, Session{}); done {
+		return result, nil
+	}
+	return s.tryPatchright(ctx, state, Session{})
+}
+
+func (s *Service) routedToPatchright(host string) bool {
+	preferred, ok := s.routes.Preferred(host)
+	return ok && preferred == ProviderPatchright && s.browser != nil
 }
 
 func (s *Service) httpStage(ctx context.Context, state *runState) (Result, Session, bool, error) {
 	if result, done := s.tryReplay(ctx, state); done {
 		return result, Session{}, true, nil
 	}
-	if preferred, ok := s.routes.Preferred(state.host); ok && preferred == ProviderPatchright && s.browser != nil {
+	if s.routedToPatchright(state.host) {
 		return Result{}, Session{}, false, nil
 	}
 
@@ -489,6 +549,8 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 	}
 
 	document.Provider = provider
+	classification := Classify(document)
+	document.Verdict = &classification
 	state.last = document
 	if provider == ProviderTLS || provider == ProviderReplay || provider == ProviderPlain {
 		if len(document.RedirectChain) > 0 {
@@ -499,9 +561,11 @@ func (s *Service) attempt(ctx context.Context, state *runState, provider Provide
 			state.plain = &plain
 		}
 	}
-	classification := Classify(document)
-	if classification.Kind == Blocked && classification.Vendor != "" {
-		state.vendor = classification.Vendor
+	if classification.Kind == Blocked {
+		state.blocked = true
+		if classification.Vendor != "" {
+			state.vendor = classification.Vendor
+		}
 	}
 	antiBot := classification.Vendor
 	if antiBot == "" {
@@ -624,6 +688,7 @@ type runState struct {
 	dns                 *DNSRecord
 	redirectChain       []string
 	plain               *Document
+	blocked             bool
 }
 
 func (r *runState) markLastAttempt(outcome string, detail string) {

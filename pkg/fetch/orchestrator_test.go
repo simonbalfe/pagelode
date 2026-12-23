@@ -706,3 +706,88 @@ func TestTogglesRenderInTheBrowserAndReturnVariants(t *testing.T) {
 		t.Errorf("route after a toggled render = %q, want none remembered", got)
 	}
 }
+
+type recordingProxy struct {
+	hosts []string
+}
+
+func (r *recordingProxy) Escalate(host string) bool {
+	for _, known := range r.hosts {
+		if known == host {
+			return false
+		}
+	}
+	r.hosts = append(r.hosts, host)
+	return true
+}
+
+func challengeDocument(provider Provider) Document {
+	return Document{Provider: provider, StatusCode: 403, FinalURL: "https://example.com", Type: ContentHTML,
+		HTML: `<html><title>Just a moment</title><body><form id="challenge-form" action="?__cf_chl_f_tk=x"></form></body></html>`}
+}
+
+func TestProxyIsOnlyAFallbackAfterABlock(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name        string
+		http        []Document
+		proxy       bool
+		wantOutcome string
+		wantCalls   int
+		wantProxied int
+	}{
+		{name: "open site never uses the proxy", http: []Document{usableDocument(ProviderTLS)}, proxy: true, wantOutcome: "ok", wantCalls: 1, wantProxied: 0},
+		{name: "blocked site retries once through the proxy", http: []Document{challengeDocument(ProviderTLS), usableDocument(ProviderTLS)}, proxy: true, wantOutcome: "ok", wantCalls: 2, wantProxied: 1},
+		{name: "blocked through the proxy too goes to the browser", http: []Document{challengeDocument(ProviderTLS)}, proxy: true, wantOutcome: OutcomeNeedsBrowser, wantCalls: 2, wantProxied: 1},
+		{name: "no proxy configured goes to the browser", http: []Document{challengeDocument(ProviderTLS)}, proxy: false, wantOutcome: OutcomeNeedsBrowser, wantCalls: 1, wantProxied: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			httpFetcher := &sequenceFetcher{documents: test.http}
+			service := testService(httpFetcher, &stubFetcher{document: usableDocument(ProviderPatchright)}, nil, nil)
+			proxy := &recordingProxy{}
+			if test.proxy {
+				service.WithProxyFallback(proxy)
+			}
+			result, err := service.ExtractHTTP(context.Background(), "https://example.com")
+			if err != nil {
+				t.Fatalf("ExtractHTTP() error = %v", err)
+			}
+			if result.Outcome != test.wantOutcome || httpFetcher.calls != test.wantCalls || len(proxy.hosts) != test.wantProxied {
+				t.Errorf("outcome %q after %d fetches with %d proxied hosts, want %q after %d with %d", result.Outcome, httpFetcher.calls, len(proxy.hosts), test.wantOutcome, test.wantCalls, test.wantProxied)
+			}
+		})
+	}
+}
+
+func TestBlockedBrowserRenderRetriesThroughTheProxy(t *testing.T) {
+	t.Parallel()
+	chrome := &sequenceFetcher{documents: []Document{challengeDocument(ProviderPatchright), usableDocument(ProviderPatchright)}}
+	proxy := &recordingProxy{}
+	service := testService(&stubFetcher{}, chrome, nil, nil).WithProxyFallback(proxy)
+	result, err := service.ExtractBrowser(context.Background(), "https://example.com")
+	if err != nil {
+		t.Fatalf("ExtractBrowser() error = %v", err)
+	}
+	if result.Outcome != "ok" || chrome.calls != 2 || len(proxy.hosts) != 1 {
+		t.Errorf("outcome %q after %d renders with %d proxied hosts, want ok after 2 with 1", result.Outcome, chrome.calls, len(proxy.hosts))
+	}
+}
+
+func TestFullExtractEscalatesToProxyOnBlock(t *testing.T) {
+	t.Parallel()
+	httpFetcher := &sequenceFetcher{documents: []Document{challengeDocument(ProviderTLS), usableDocument(ProviderTLS)}}
+	browserFetcher := &stubFetcher{document: usableDocument(ProviderPatchright)}
+	proxy := &recordingProxy{}
+	service := testService(httpFetcher, browserFetcher, nil, nil).WithProxyFallback(proxy)
+	result, err := service.Extract(context.Background(), "https://example.com", DefaultOptions())
+	if err != nil {
+		t.Fatalf("Extract() error = %v", err)
+	}
+	if result.Outcome != "ok" || result.Provider != ProviderTLS || httpFetcher.calls != 2 || browserFetcher.calls != 0 || len(proxy.hosts) != 1 {
+		t.Errorf("outcome %q via %q with http:%d browser:%d proxied:%d", result.Outcome, result.Provider, httpFetcher.calls, browserFetcher.calls, len(proxy.hosts))
+	}
+	if result.Document.Verdict == nil || result.Document.Verdict.Kind != Accept {
+		t.Errorf("Document.Verdict = %+v, want cached Accept verdict", result.Document.Verdict)
+	}
+}

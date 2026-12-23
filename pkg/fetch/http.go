@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
+	stdhttp "net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -30,9 +32,11 @@ const (
 )
 
 type HTTPClient struct {
-	proxyURL string
-	current  func(host string) string
-	timeout  time.Duration
+	proxyURL  string
+	current   func(host string) string
+	timeout   time.Duration
+	stdOnce   sync.Once
+	stdClient *stdhttp.Client
 }
 
 type Form struct {
@@ -59,6 +63,9 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 	parsedTargetURL, err := url.Parse(targetURL)
 	if err != nil {
 		return Document{}, fmt.Errorf("http fetch: parse target URL: %w", err)
+	}
+	if c.resolvedProxy(parsedTargetURL, session) == "" && !session.Replayable() && len(session.Cookies) == 0 {
+		return c.fetchStd(ctx, parsedTargetURL, session)
 	}
 	chain := []string{targetURL}
 	clients := c.clients(parsedTargetURL, session, func(scheme string) tlsclient.HttpClientOption {
@@ -127,6 +134,152 @@ func (c *HTTPClient) Fetch(ctx context.Context, targetURL string, session Sessio
 	}
 	document.RedirectChain = chain
 	return document, nil
+}
+
+func (c *HTTPClient) resolvedProxy(target *url.URL, session Session) string {
+	proxyURL := c.proxyURL
+	if c.current != nil {
+		proxyURL = c.current(target.Hostname())
+	}
+	if session.ProxyURL != "" {
+		proxyURL = session.ProxyURL
+	}
+	return proxyURL
+}
+
+func (c *HTTPClient) pooledStdClient() *stdhttp.Client {
+	c.stdOnce.Do(func() {
+		timeout := c.timeout
+		if timeout <= 0 {
+			timeout = DefaultHTTPTimeout
+		}
+		transport := &stdhttp.Transport{
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			MaxIdleConns:          4000,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       30 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+			ForceAttemptHTTP2:     true,
+		}
+		c.stdClient = &stdhttp.Client{
+			Transport: transport,
+			Timeout:   timeout,
+			CheckRedirect: func(_ *stdhttp.Request, _ []*stdhttp.Request) error {
+				return stdhttp.ErrUseLastResponse
+			},
+		}
+	})
+	return c.stdClient
+}
+
+func (c *HTTPClient) fetchStd(ctx context.Context, parsedTargetURL *url.URL, session Session) (Document, error) {
+	client := c.pooledStdClient()
+	effectiveUserAgent := userAgent
+	if session.UserAgent != "" {
+		effectiveUserAgent = session.UserAgent
+	}
+	chain := []string{parsedTargetURL.String()}
+	current := parsedTargetURL
+	var cookies []*stdhttp.Cookie
+	var response *stdhttp.Response
+	for {
+		request, err := stdhttp.NewRequestWithContext(ctx, stdhttp.MethodGet, current.String(), nil)
+		if err != nil {
+			return Document{}, fmt.Errorf("http fetch: create request: %w", err)
+		}
+		request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7")
+		request.Header.Set("Accept-Language", "en-GB,en;q=0.9")
+		request.Header.Set("Cache-Control", "no-cache")
+		request.Header.Set("Pragma", "no-cache")
+		request.Header.Set("Upgrade-Insecure-Requests", "1")
+		request.Header.Set("User-Agent", effectiveUserAgent)
+		for _, cookie := range cookies {
+			request.AddCookie(cookie)
+		}
+		response, err = client.Do(request)
+		if err != nil {
+			return Document{}, fmt.Errorf("http fetch: request: %w", err)
+		}
+		if setCookies := response.Cookies(); len(setCookies) > 0 {
+			cookies = append(cookies, setCookies...)
+		}
+		next, ok := stdRedirectTarget(current, response)
+		if !ok {
+			break
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBytes))
+		_ = response.Body.Close()
+		if len(chain) >= maxRedirects {
+			return Document{}, fmt.Errorf("http fetch: request: Get %q: stopped after %d redirects", next.String(), maxRedirects)
+		}
+		chain = append(chain, next.String())
+		current = next
+	}
+	body, err := readBody(response.Body, response.Header.Get("Content-Type"))
+	if err != nil {
+		return Document{}, err
+	}
+	finalURL := current.String()
+	parsedFinalURL, err := url.Parse(finalURL)
+	if err != nil {
+		return Document{}, fmt.Errorf("http fetch: parse final URL: %w", err)
+	}
+	headers := make(map[string]string, len(response.Header))
+	for name, values := range response.Header {
+		if len(values) > 0 {
+			headers[strings.ToLower(name)] = strings.Join(values, ", ")
+		}
+	}
+	portable := make([]Cookie, 0, len(cookies))
+	for _, cookie := range cookies {
+		domain := cookie.Domain
+		if domain == "" {
+			domain = parsedFinalURL.Hostname()
+		}
+		path := cookie.Path
+		if path == "" {
+			path = "/"
+		}
+		portable = append(portable, Cookie{
+			Name:     cookie.Name,
+			Value:    cookie.Value,
+			Domain:   domain,
+			Path:     path,
+			HTTPOnly: cookie.HttpOnly,
+			Secure:   cookie.Secure,
+		})
+	}
+	document := responseDocument(ProviderTLS, response.StatusCode, parsedFinalURL, response.Header.Get("Content-Type"), headers, body)
+	document.Session = Session{
+		UserAgent: effectiveUserAgent,
+		Cookies:   portable,
+	}
+	document.RedirectChain = chain
+	return document, nil
+}
+
+func stdRedirectTarget(current *url.URL, response *stdhttp.Response) (*url.URL, bool) {
+	switch response.StatusCode {
+	case stdhttp.StatusMovedPermanently, stdhttp.StatusFound, stdhttp.StatusSeeOther, stdhttp.StatusTemporaryRedirect, stdhttp.StatusPermanentRedirect:
+	default:
+		return nil, false
+	}
+	raw := response.Header.Get("Location")
+	if raw == "" {
+		return nil, false
+	}
+	location, err := current.Parse(raw)
+	if err != nil {
+		return nil, false
+	}
+	if scheme := strings.ToLower(location.Scheme); scheme != "http" && scheme != "https" {
+		return nil, false
+	}
+	return location, true
 }
 
 func schemeChange(response *http.Response) (*url.URL, bool) {

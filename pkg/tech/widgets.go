@@ -1,6 +1,6 @@
 package tech
 
-import "regexp"
+import "github.com/simonbalfe/pagelode/pkg/textmatch"
 
 const (
 	CategoryChat      = "chat"
@@ -17,13 +17,13 @@ const (
 type signature struct {
 	name     string
 	category string
-	pattern  *regexp.Regexp
+	pattern  textmatch.Pattern
 }
 
 func signatures(category string, pairs ...string) []signature {
 	list := make([]signature, 0, len(pairs)/2)
 	for i := 0; i+1 < len(pairs); i += 2 {
-		list = append(list, signature{name: pairs[i], category: category, pattern: regexp.MustCompile(`(?i)` + pairs[i+1])})
+		list = append(list, signature{name: pairs[i], category: category, pattern: textmatch.MustCompile(`(?i)` + pairs[i+1])})
 	}
 	return list
 }
@@ -129,9 +129,10 @@ func Widgets(input Input) []Finding {
 }
 
 func matchSignatures(corpus string, list []signature) []Finding {
+	folded := textmatch.Fold(corpus)
 	var findings []Finding
 	for _, sig := range list {
-		location := sig.pattern.FindStringIndex(corpus)
+		location := sig.pattern.FindStringIndex(corpus, folded)
 		if location == nil {
 			continue
 		}

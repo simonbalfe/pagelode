@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/simonbalfe/pagelode/pkg/fetch"
 	"github.com/simonbalfe/pagelode/pkg/tech"
+	"github.com/simonbalfe/pagelode/pkg/textmatch"
 )
 
 type Status string
@@ -253,7 +255,7 @@ func (r *run) triage(ctx context.Context, start string) error {
 
 	plainHTML := plain.doc.Type == fetch.ContentHTML || plain.doc.Type == ""
 	plainPage := parse(plain.doc.HTML)
-	plainChallenge := challenge(plain.doc)
+	plainChallenge := challenge(plain.doc, plainPage)
 	mount, hasMount := emptyMount(plainPage.doc)
 	noscript, hasNoscript := noscriptJS(plainPage.doc)
 	deadStatus := plain.doc.StatusCode >= 400 && !plainChallenge.found
@@ -284,7 +286,7 @@ func (r *run) triage(ctx context.Context, start string) error {
 		renderedOK = rendered.ok() && rendered.doc.HTML != ""
 		if renderedOK {
 			renderedPage = parse(rendered.doc.HTML)
-			renderedChallenge = challenge(rendered.doc)
+			renderedChallenge = challenge(rendered.doc, renderedPage)
 		}
 	}
 
@@ -331,6 +333,10 @@ func (r *run) triage(ctx context.Context, start string) error {
 		return nil
 	case parked:
 		r.report.Status = StatusParked
+		return nil
+	case linkInBioHost(finalURL):
+		r.report.Status = StatusRedirectedUnrelated
+		r.evidence("live", "state=redirected_unrelated: link-in-bio page, not a company site")
 		return nil
 	case r.report.RedirectType == RedirectOtherDomain:
 		related, reason := relatedRedirect(r.host, finalURL, finalPage)
@@ -507,22 +513,22 @@ func (r *run) parked(plain, rendered fetched, renderedOK bool, page parsed, fina
 		details = appendUnique(details, "NS "+server)
 	}
 	text := strings.ToLower(page.text) + " " + strings.ToLower(page.title)
-	for _, match := range parkingText.FindAllString(text, -1) {
-		strong := false
-		for _, phrase := range strongParkingText {
-			if match == phrase {
-				strong = true
-			}
+	for rest := text; ; {
+		bounds := parkingText.FindStringIndex(rest, textmatch.Fold(rest))
+		if bounds == nil {
+			break
 		}
-		if strong || page.words < 1000 {
+		match := rest[bounds[0]:bounds[1]]
+		if slices.Contains(strongParkingText, match) || page.words < 1000 {
 			details = appendUnique(details, "text \""+match+"\"")
 		}
+		rest = rest[bounds[1]:]
 	}
 	if len(details) == 0 {
 		return false
 	}
 	if vendor == "" {
-		vendor = parkedVendorInHTML(strings.ToLower(final.HTML))
+		vendor = parkedVendorInHTML(lowerHTML(final.HTML))
 	}
 	r.report.Parked = &Parked{Vendor: vendor, Evidence: details}
 	for _, detail := range details {
@@ -578,8 +584,11 @@ func (r *run) english(ctx context.Context, home parsed) {
 		}
 		candidate := parse(page.doc.HTML)
 		if page.ok() && candidate.words < 100 && !r.options.NoRender {
-			if rendered := r.rendered(ctx, target); rendered.ok() && rendered.doc.HTML != "" && !challenge(rendered.doc).found {
-				page, candidate = rendered, parse(rendered.doc.HTML)
+			if rendered := r.rendered(ctx, target); rendered.ok() && rendered.doc.HTML != "" {
+				renderedCandidate := parse(rendered.doc.HTML)
+				if !challenge(rendered.doc, renderedCandidate).found {
+					page, candidate = rendered, renderedCandidate
+				}
 			}
 			if ctx.Err() != nil {
 				return

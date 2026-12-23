@@ -141,7 +141,15 @@ func tokenizeImages(document *goquery.Document) []string {
 		if alt == "" {
 			return
 		}
-		image.ReplaceWithHtml(fmt.Sprintf(imageTokenFormat, len(alts)))
+		if len(image.Nodes) > 0 {
+			node := image.Nodes[0]
+			node.Type = html.TextNode
+			node.DataAtom = 0
+			node.Data = fmt.Sprintf(imageTokenFormat, len(alts))
+			node.Attr = nil
+			node.FirstChild = nil
+			node.LastChild = nil
+		}
 		alts = append(alts, alt)
 	})
 	return alts
@@ -175,6 +183,9 @@ func regionText(document *goquery.Document, selector string, excluded string) st
 	seen := make(map[string]bool)
 	var walk func(*html.Node)
 	walk = func(node *html.Node) {
+		if node == nil {
+			return
+		}
 		if node.Type == html.TextNode {
 			if piece := normalized(node.Data); piece != "" && !seen[piece] {
 				seen[piece] = true
@@ -410,6 +421,9 @@ func spacedText(selection *goquery.Selection) string {
 	var text strings.Builder
 	var walk func(*html.Node)
 	walk = func(node *html.Node) {
+		if node == nil {
+			return
+		}
 		switch node.Type {
 		case html.TextNode:
 			text.WriteString(node.Data)

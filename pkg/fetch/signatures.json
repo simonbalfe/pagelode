@@ -23,27 +23,32 @@
     { "label": "parked domain title", "pattern": "^\\W*(?:www\\.)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+\\s+(?:is\\s+)?for\\s+sale\\b|\\bdomain\\s+(?:name\\s+)?(?:is\\s+)?for\\s+sale\\b|\\byour\\s+domain\\s+(?:is|has)\\s+expired\\b|\\bthis\\s+domain\\s+(?:has\\s+expired|is\\s+parked|may\\s+be\\s+for\\s+sale)\\b", "flags": "i" }
   ],
   "anti_bot": [
-    { "vendor": "cloudflare", "headers": ["cf-ray", "cf-mitigated"], "cookies": ["__cf_bm", "cf_clearance"] },
-    { "vendor": "datadome", "headers": ["x-datadome", "x-dd-b"], "cookies": ["datadome"] },
-    { "vendor": "imperva", "headers": ["x-iinfo"], "cookies": ["incap_ses_", "visid_incap_", "reese84"] },
-    { "vendor": "akamai", "headers": ["akamai-grn"], "cookies": ["_abck", "bm_sz", "ak_bmsc"] },
-    { "vendor": "perimeterx", "headers": [], "cookies": ["_px3", "_pxhd", "_pxvid"] },
-    { "vendor": "aws-waf", "headers": ["x-amzn-waf-action"], "cookies": ["aws-waf-token"] },
-    { "vendor": "sucuri", "headers": ["x-sucuri-id", "x-sucuri-block"], "cookies": [] },
-    { "vendor": "kasada", "headers": ["x-kpsdk-ct"], "cookies": [] }
+    { "vendor": "cloudflare", "html": ["/cdn-cgi/challenge-platform/"] },
+    { "vendor": "turnstile", "html": ["challenges.cloudflare.com/turnstile", "cf-turnstile"] },
+    { "vendor": "datadome", "headers": [{ "name": "x-datadome" }, { "name": "x-dd-b" }], "cookies": [{ "name": "datadome" }], "html": ["captcha-delivery.com"] },
+    { "vendor": "imperva", "headers": [{ "name": "x-iinfo" }], "cookies": [{ "name": "incap_ses_", "prefix": true }, { "name": "visid_incap_", "prefix": true }, { "name": "reese84" }] },
+    { "vendor": "akamai", "headers": [{ "name": "akamai-grn" }], "cookies": [{ "name": "_abck" }, { "name": "bm_sz" }, { "name": "ak_bmsc" }] },
+    { "vendor": "perimeterx", "cookies": [{ "name": "_px", "prefix": true }], "html": ["px-captcha", "client.perimeterx.net"] },
+    { "vendor": "aws_waf", "headers": [{ "name": "x-amzn-waf-", "prefix": true }], "cookies": [{ "name": "aws-waf-token" }], "html": ["aws-waf-token"] },
+    { "vendor": "sucuri", "headers": [{ "name": "x-sucuri-id" }, { "name": "x-sucuri-block" }, { "name": "server", "value": "sucuri/cloudproxy" }] },
+    { "vendor": "kasada", "headers": [{ "name": "x-kpsdk-", "prefix": true }] }
+  ],
+  "vendor_hints": [
+    { "vendor": "cloudflare", "headers": [{ "name": "cf-ray" }], "cookies": [{ "name": "__cf_bm" }, { "name": "cf_clearance" }] }
   ],
   "challenge": {
     "headers": [
       { "label": "Cloudflare challenge header", "vendor": "cloudflare", "name": "cf-mitigated", "value": "challenge" }
     ],
     "url_contains": ["__cf_chl_"],
-    "titles": ["just a moment", "one moment", "attention required", "security verification", "checking your browser", "making sure you're not a bot", "bot verification"],
+    "titles": ["just a moment", "one moment", "attention required", "security verification", "checking your browser", "making sure you're not a bot", "bot verification", "verify you are human", "are you a robot", "security check", "ddos-guard", "one more step", "please wait"],
     "text": ["verify you are human", "verify your session", "performing security verification", "cloudflare ray id", "enable javascript and cookies"],
     "selectors": ["#challenge-form", "form[action*='/cdn-cgi/challenge-platform']", "script[src*='/cdn-cgi/challenge-platform/'][src*='orchestrate']"],
     "hint_statuses": [401, 403, 429, 503],
     "hint_headers": ["x-datadome"]
   },
   "captchas": {
-    "datadome_frame": "iframe[src*='captcha-delivery.com']"
+    "datadome_frame": "iframe[src*='captcha-delivery.com']",
+    "recaptcha_widget": ".g-recaptcha[data-sitekey]"
   }
 }

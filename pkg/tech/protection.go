@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/simonbalfe/pagelode/pkg/textmatch"
 )
 
 const Cloudflare = "Cloudflare"
@@ -239,5 +241,5 @@ func lowerHTML(raw string) string {
 	if len(raw) > maxCorpusBytes {
 		raw = raw[:maxCorpusBytes]
 	}
-	return strings.ToLower(raw)
+	return textmatch.ASCIILower(raw)
 }

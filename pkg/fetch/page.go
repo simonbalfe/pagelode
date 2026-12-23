@@ -58,6 +58,7 @@ type Document struct {
 	ExploredURLs  []string
 	RedirectChain []string
 	Variants      []Variant
+	Verdict       *Verdict
 }
 
 type Variant struct {

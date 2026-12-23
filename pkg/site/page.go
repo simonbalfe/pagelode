@@ -8,15 +8,16 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/abadojack/whatlanggo"
+	"github.com/simonbalfe/pagelode/pkg/fetch"
+	"github.com/simonbalfe/pagelode/pkg/textmatch"
 	"golang.org/x/net/html"
 	"golang.org/x/net/publicsuffix"
 )
 
 var (
-	noscriptWarning = regexp.MustCompile(`(?i)enable javascript|javascript (?:is )?(?:required|disabled|turned off)|requires javascript|need(?:s)? javascript|turn on javascript|javascript to (?:run|view|use)|activate javascript|javascript must be enabled|without javascript`)
-	cookieWords     = regexp.MustCompile(`(?i)\bcookies?\b`)
-	consentButtons  = regexp.MustCompile(`(?i)\b(?:accept|allow|reject|decline|agree|preferences|manage|settings|got it|ok|okay|dismiss|deny)\b`)
-	spaces          = regexp.MustCompile(`\s+`)
+	cookieWords      = textmatch.MustCompile(`(?i)\bcookies?\b`)
+	consentButtons   = regexp.MustCompile(`(?i)\b(?:accept|allow|reject|decline|agree|preferences|manage|settings|got it|ok|okay|dismiss|deny)\b`)
+	linkInBioDomains = []string{"linktr.ee", "linkin.bio", "lnk.bio", "beacons.ai", "bio.link", "taplink.cc", "campsite.bio", "linkpop.com", "solo.to", "hoo.be"}
 )
 
 const cookieSelectors = `#onetrust-consent-sdk,#onetrust-banner-sdk,#CybotCookiebotDialog,#usercentrics-root,#didomi-host,#cookie-law-info-bar,#cmplz-cookiebanner-container,#termly-code-snippet-support,#hs-eu-cookie-confirmation,#truste-consent-track,#qc-cmp2-container,.cc-window,.cky-consent-container,.osano-cm-window,.iubenda-cs-container,.klaro,.cookie-notice,.cookie-banner,.cookie-consent,.cookie-bar,.cookies-banner,.gdpr-banner,[id*=cookie-banner],[class*=cookie-banner],[id*=cookie-consent],[class*=cookie-consent],[id*=cookie-notice],[class*=cookie-notice],[id*=cookiebanner],[class*=cookiebanner],[aria-label*=cookie],[aria-label*=Cookie]`
@@ -47,7 +48,27 @@ func parse(raw string) parsed {
 }
 
 func collapse(value string) string {
-	return strings.TrimSpace(spaces.ReplaceAllString(strings.ReplaceAll(value, "\u00a0", " "), " "))
+	value = strings.ReplaceAll(value, "\u00a0", " ")
+	var builder strings.Builder
+	builder.Grow(len(value))
+	pendingSpace := false
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+		if asciiSpace(character) {
+			pendingSpace = true
+			continue
+		}
+		if pendingSpace && builder.Len() > 0 {
+			builder.WriteByte(' ')
+		}
+		pendingSpace = false
+		builder.WriteByte(character)
+	}
+	return strings.TrimSpace(builder.String())
+}
+
+func asciiSpace(character byte) bool {
+	return character == ' ' || character == '\t' || character == '\n' || character == '\f' || character == '\r'
 }
 
 func visibleText(doc *goquery.Document) string {
@@ -65,6 +86,9 @@ func textWithSpaces(selection *goquery.Selection) string {
 	var builder strings.Builder
 	var walk func(*html.Node)
 	walk = func(node *html.Node) {
+		if node == nil {
+			return
+		}
 		if node.Type == html.TextNode {
 			builder.WriteString(node.Data)
 			builder.WriteByte(' ')
@@ -95,32 +119,40 @@ func stripCookieBanners(selection *goquery.Selection) {
 		}
 		candidate.Remove()
 	})
+	if !cookieWords.MayMatch(textmatch.Fold(selection.Text())) {
+		return
+	}
 	candidates := selection.Find("div,section,aside,dialog,form,p")
 	for index := candidates.Length() - 1; index >= 0; index-- {
 		candidate := candidates.Eq(index)
 		if protectedNode(candidate) || candidate.Nodes[0].Parent == nil {
 			continue
 		}
-		text := collapse(candidate.Text())
-		if text == "" || len(text) > 800 || !cookieWords.MatchString(text) {
-			continue
-		}
-		buttons := false
-		candidate.Find("button,a,[role=button],input[type=button],input[type=submit]").EachWithBreak(func(_ int, button *goquery.Selection) bool {
-			label := collapse(button.Text())
-			if label == "" {
-				label, _ = button.Attr("value")
-			}
-			if consentButtons.MatchString(label) && len(strings.Fields(label)) <= 4 {
-				buttons = true
-				return false
-			}
-			return true
-		})
-		if buttons {
+		if consentBanner(candidate) {
 			candidate.Remove()
 		}
 	}
+}
+
+func consentBanner(candidate *goquery.Selection) bool {
+	raw := candidate.Text()
+	if !cookieWords.MayMatch(textmatch.Fold(raw)) {
+		return false
+	}
+	text := collapse(raw)
+	if text == "" || len(text) > 800 || !cookieWords.MatchString(text, textmatch.Fold(text)) {
+		return false
+	}
+	buttons := false
+	candidate.Find("button,a,[role=button],input[type=button],input[type=submit]").EachWithBreak(func(_ int, button *goquery.Selection) bool {
+		label := collapse(button.Text())
+		if label == "" {
+			label, _ = button.Attr("value")
+		}
+		buttons = consentButtons.MatchString(label) && len(strings.Fields(label)) <= 4
+		return !buttons
+	})
+	return buttons
 }
 
 func protectedNode(selection *goquery.Selection) bool {
@@ -173,7 +205,7 @@ func noscriptJS(doc *goquery.Document) (string, bool) {
 	doc.Find("noscript").Each(func(_ int, selection *goquery.Selection) {
 		text += " " + selection.Text()
 	})
-	if match := noscriptWarning.FindString(text); match != "" {
+	if match := fetch.NoscriptRequiresJS(text); match != "" {
 		return match, true
 	}
 	return "", false
@@ -268,18 +300,6 @@ func origin(raw string) string {
 	return parsed.Scheme + "://" + parsed.Host
 }
 
-func header(headers map[string]string, name string) string {
-	if value, ok := headers[name]; ok {
-		return value
-	}
-	for key, value := range headers {
-		if strings.EqualFold(key, name) {
-			return value
-		}
-	}
-	return ""
-}
-
 func relatedRedirect(inputHost, finalURL string, page parsed) (bool, string) {
 	inputDomain := registeredDomain(inputHost)
 	key := alphanumeric(firstLabel(inputDomain))
@@ -329,6 +349,15 @@ func relatedRedirect(inputHost, finalURL string, page parsed) (bool, string) {
 		return true, "final page links back to " + linkBack
 	}
 	return false, "no mention of " + key + " in final host, path, title, og:site_name, application-name, h1, or links"
+}
+
+func linkInBioHost(finalURL string) bool {
+	parsed, err := url.Parse(finalURL)
+	if err != nil {
+		return false
+	}
+	domain := registeredDomain(strings.ToLower(parsed.Hostname()))
+	return slices.Contains(linkInBioDomains, domain)
 }
 
 func firstLabel(domain string) string {

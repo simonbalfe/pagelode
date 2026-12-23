@@ -7,22 +7,51 @@ const (
 	VendorDataDome   = "datadome"
 )
 
-func DetectAntiBot(document Document) string {
-	for _, signal := range patterns.AntiBot {
-		for _, header := range signal.Headers {
-			if _, ok := headerLookup(document.Headers, header); ok {
-				return signal.Vendor
-			}
+func AntiBotSignals() []AntiBotSignal {
+	return patterns.AntiBot
+}
+
+func ChallengeHeaders() []Header {
+	return patterns.ChallengeHeaders
+}
+
+func ChallengeTitle(title string) bool {
+	title = strings.ToLower(title)
+	for _, candidate := range patterns.ChallengeTitles {
+		if strings.Contains(title, candidate) {
+			return true
 		}
-		for _, cookie := range document.Session.Cookies {
-			for _, prefix := range signal.CookiePrefixes {
-				if strings.HasPrefix(cookie.Name, prefix) {
-					return signal.Vendor
-				}
+	}
+	return false
+}
+
+func DetectAntiBot(document Document) string {
+	for _, group := range [][]AntiBotSignal{patterns.VendorHints, patterns.AntiBot} {
+		for _, signal := range group {
+			if signal.seenIn(document) {
+				return signal.Vendor
 			}
 		}
 	}
 	return ""
+}
+
+func (signal AntiBotSignal) seenIn(document Document) bool {
+	for name, value := range document.Headers {
+		for _, marker := range signal.Headers {
+			if marker.Matches(name, value) {
+				return true
+			}
+		}
+	}
+	for _, cookie := range document.Session.Cookies {
+		for _, marker := range signal.Cookies {
+			if marker.Matches(cookie.Name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func headerLookup(headers map[string]string, name string) (string, bool) {

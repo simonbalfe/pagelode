@@ -12,6 +12,32 @@ import (
 	"testing"
 )
 
+func TestDirectFetchPoolsConnections(t *testing.T) {
+	t.Parallel()
+
+	var remotes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remotes = append(remotes, r.RemoteAddr)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><body><h1>Hello</h1></body></html>`))
+	}))
+	defer server.Close()
+
+	client := NewHTTPClient("")
+	for range 3 {
+		doc, err := client.Fetch(context.Background(), server.URL+"/page", Session{})
+		if err != nil {
+			t.Fatalf("Fetch() error = %v", err)
+		}
+		if doc.StatusCode != http.StatusOK || !strings.Contains(doc.HTML, "Hello") {
+			t.Fatalf("doc = %+v", doc)
+		}
+	}
+	if len(remotes) != 3 || remotes[0] != remotes[1] || remotes[1] != remotes[2] {
+		t.Errorf("remote addrs = %v, want connection reuse on direct pooled HTTP", remotes)
+	}
+}
+
 func TestFetchReadsCompressedSitemapAndJavaScript(t *testing.T) {
 	t.Parallel()
 
