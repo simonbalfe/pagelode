@@ -82,14 +82,15 @@ func (r Request) Validate() (Request, error) {
 }
 
 type Report struct {
-	URL       string     `json:"url"`
-	Outcome   string     `json:"outcome"`
-	URLs      []Entry    `json:"urls"`
-	Summary   Summary    `json:"summary"`
-	Warnings  []string   `json:"warnings,omitempty"`
-	Endpoints []string   `json:"endpoints,omitempty"`
-	Templates []Template `json:"templates,omitempty"`
-	Pages     []Page     `json:"pages,omitzero"`
+	URL             string              `json:"url"`
+	Outcome         string              `json:"outcome"`
+	URLs            []Entry             `json:"urls"`
+	Summary         Summary             `json:"summary"`
+	Warnings        []string            `json:"warnings,omitempty"`
+	Endpoints       []string            `json:"endpoints,omitempty"`
+	EndpointMethods map[string][]string `json:"endpointMethods,omitempty"`
+	Templates       []Template          `json:"templates,omitempty"`
+	Pages           []Page              `json:"pages,omitzero"`
 }
 
 type Entry struct {

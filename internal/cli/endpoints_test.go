@@ -50,3 +50,23 @@ func TestMapEndpointsCLIVerbosity(t *testing.T) {
 		}
 	}
 }
+
+func TestMapEndpointsCLIScriptsFromHAR(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "capture.har")
+	data := `{"log":{"entries":[{"_resourceType":"script","request":{"method":"GET","url":"https://shop.acme.io/app.js"},"response":{"status":200,"content":{"mimeType":"application/javascript","text":"fetch(\"/api/cart\", {method: \"POST\"})"}}},{"request":{"method":"GET","url":"https://shop.acme.io/api/items"},"response":{"status":200,"content":{"mimeType":"application/json","text":"{\"items\":[]}"}}}]}}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &application{discoverer: discovery.New(nil)}
+	var output bytes.Buffer
+	if err := app.endpoints(Config{RequestTimeout: time.Second}, []string{"--scripts", "--har", path, "https://shop.acme.io/"}, &output, &output); err != nil {
+		t.Fatal(err)
+	}
+	var report discovery.Report
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.ScriptEndpoints) != 1 || report.ScriptEndpoints[0].URL != "https://shop.acme.io/api/cart" || report.ScriptEndpoints[0].Method != "POST" {
+		t.Errorf("scriptEndpoints = %+v", report.ScriptEndpoints)
+	}
+}

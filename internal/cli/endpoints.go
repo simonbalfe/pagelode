@@ -17,6 +17,7 @@ type discoverFlags struct {
 	verbose *bool
 	stealth *bool
 	har     *string
+	scripts *bool
 }
 
 func defineDiscoverFlags(flags *flag.FlagSet) discoverFlags {
@@ -26,6 +27,7 @@ func defineDiscoverFlags(flags *flag.FlagSet) discoverFlags {
 	options.verbose = flags.Bool("verbose", false, "include request evidence, matching scores, and loading details")
 	options.stealth = flags.Bool("stealth", false, "refuse to load unless the browser routes through PAGELODE_PROXY_URL")
 	options.har = flags.String("har", "", "analyze a HAR `file` without opening a browser")
+	options.scripts = flags.Bool("scripts", false, "also scan the page's JavaScript for endpoints not called during the capture")
 	return options
 }
 
@@ -38,7 +40,7 @@ func (a *application) endpoints(configuration Config, args []string, stdout, std
 		}
 		return err
 	}
-	request := discovery.Request{WaitMS: *options.wait, Verbose: *options.verbose, Profile: *options.profile, Stealth: *options.stealth}
+	request := discovery.Request{WaitMS: *options.wait, Verbose: *options.verbose, Profile: *options.profile, Stealth: *options.stealth, Scripts: *options.scripts}
 	if *options.har != "" {
 		if flags.NArg() > 1 {
 			return errors.New("provide at most one page URL with --har")

@@ -16,6 +16,7 @@ type Capturer interface {
 
 type Service struct {
 	browser         Capturer
+	scripts         fetch.Fetcher
 	proxyConfigured bool
 }
 
@@ -32,6 +33,7 @@ type Request struct {
 	Profile string `json:"profile,omitempty"`
 	Stealth bool   `json:"stealth,omitempty"`
 	Verbose bool   `json:"verbose,omitempty"`
+	Scripts bool   `json:"scripts,omitempty"`
 }
 
 func (r Request) Validate() (Request, error) {
@@ -77,7 +79,11 @@ func (s *Service) Discover(ctx context.Context, request Request) (Report, error)
 		return Report{}, err
 	}
 	if request.HAR != nil {
-		return reportView(AnalyzeHAR(*request.HAR, request.URL), request.Verbose), nil
+		report := AnalyzeHAR(*request.HAR, request.URL)
+		if request.Scripts {
+			scanHARScripts(&report, *request.HAR)
+		}
+		return reportView(report, request.Verbose), nil
 	}
 	if request.Stealth && !s.proxyConfigured {
 		return Report{}, ErrStealthProxy
@@ -105,6 +111,9 @@ func (s *Service) Discover(ctx context.Context, request Request) (Report, error)
 	}
 	report := Analyze(request.URL, document)
 	report.Attempts = []fetch.Attempt{attempt}
+	if request.Scripts {
+		s.scanPageScripts(ctx, &report, request.URL, document)
+	}
 	switch {
 	case classification.Kind == fetch.Dead:
 		report.Outcome = "dead"

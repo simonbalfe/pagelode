@@ -39,7 +39,7 @@ func newFixtureSite(t *testing.T) *fixtureSite {
 			_, _ = w.Write(compressed.Bytes())
 		case r.URL.Path == "/static/app.js":
 			w.Header().Set("Content-Type", "application/javascript")
-			fmt.Fprint(w, `const api = {users: "/api/users", orders: "/api/orders"}; fetch("/api/users"); const png = "/img/logo.png";`)
+			fmt.Fprint(w, `const api = {users: "/api/users", orders: "/api/orders"}; fetch("/api/users"); axios.post("/api/orders/" + id, body); const png = "/img/logo.png";`)
 		case r.URL.Path == "/":
 			var links strings.Builder
 			for i := 1; i <= 30; i++ {
@@ -212,6 +212,16 @@ func TestMapReportsEndpointsFromScripts(t *testing.T) {
 	}
 	if strings.Contains(got, "logo.png") {
 		t.Errorf("endpoints %v include a static asset", report.Endpoints)
+	}
+	methods := map[string][]string{}
+	for endpoint, values := range report.EndpointMethods {
+		methods[strings.TrimPrefix(endpoint, site.server.URL)] = values
+	}
+	if got := methods["/api/users"]; len(got) != 1 || got[0] != "GET" {
+		t.Errorf("/api/users methods = %v, want [GET]", got)
+	}
+	if got := methods["/api/orders/{param}"]; len(got) != 1 || got[0] != "POST" {
+		t.Errorf("/api/orders/{param} methods = %v, want [POST]; all %v", got, report.EndpointMethods)
 	}
 }
 

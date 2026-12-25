@@ -37,7 +37,7 @@ The crawl is built to find the right pages, not every page:
 - **Sampling.** Every discovered URL is listed, but only the first 20 pages of one URL shape (host, first path segment, segment count, query names) are fetched for further links, so 5,000 tag pages cost 20 fetches.
 - **Duplicates.** A page whose visible text is a near-duplicate (simhash within 3 bits, at least 200 characters) of one already read adds its links to the list but is not expanded.
 - **Robots.** Pages that the `User-agent: *` rules of `robots.txt` disallow are listed when linked but never fetched; `robotsSkipped` counts them.
-- **Scripts.** Same-site `<script src>` files (up to 20) and inline scripts are scanned for endpoint paths such as `/api/users`, reported as `endpoints`. Static assets are ignored.
+- **Scripts.** `<script src>` files from the same site, its subdomains, or an app CDN such as CloudFront (up to 20), and inline scripts, are scanned for endpoints with the shared scanner described in [endpoint discovery](discovery.md#script-endpoints), reported as `endpoints`. Common library and framework runtime files (`jquery.min.js`, `react-dom.*.js`, Next.js `framework-*.js`) are skipped, static assets are ignored, and template or concatenated parts become `{param}`, so ``fetch(`/api/users/${id}`)`` is listed as `/api/users/{param}`. Relative paths resolve against the page that loaded the script. `endpointMethods` gives the HTTP methods seen at call sites such as `fetch(url, {method: "POST"})` or `axios.post(url)`, for endpoints where one is known.
 - **Templates.** `--json` groups the URLs into path templates such as `/tag/*` with a count and sample URLs, so one sample per page type can be scraped.
 - **Browser.** `--render auto` loads a page in the browser service only when the HTTP result needs JavaScript (up to 25 pages); `always` renders every crawled page up to that cap. `--explore` also scrolls and clicks safe controls on the start page (up to 5 pages) and lists the URLs it reaches; it needs `--render auto` or `always`. Without a browser service these options fall back to HTTP with a warning.
 
@@ -54,7 +54,8 @@ The crawl is built to find the right pages, not every page:
     { "url": "https://example.com/blog/hello", "source": "link" }
   ],
   "summary": { "urlsFound": 214, "sitemapsRead": 2, "pagesCrawled": 61, "pagesRendered": 3, "robotsSkipped": 4, "durationMs": 5210, "limited": false },
-  "endpoints": ["https://example.com/api/products"],
+  "endpoints": ["https://example.com/api/products", "https://example.com/api/cart/{param}"],
+  "endpointMethods": { "https://example.com/api/cart/{param}": ["POST"] },
   "templates": [{ "pattern": "/blog/*", "count": 120, "samples": ["https://example.com/blog/hello"] }]
 }
 ```

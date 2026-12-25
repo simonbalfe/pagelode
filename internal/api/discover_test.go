@@ -83,3 +83,19 @@ func TestDiscoveryAPIVerbosity(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverHARScripts(t *testing.T) {
+	body := `{"scripts":true,"url":"https://shop.acme.io/","har":{"log":{"entries":[{"_resourceType":"script","request":{"url":"https://shop.acme.io/app.js","method":"GET"},"response":{"status":200,"content":{"mimeType":"application/javascript","text":"axios.delete(\"/api/cart/\" + id)"}}}]}}}`
+	response := httptest.NewRecorder()
+	discoveryServer(&apiCapturer{}).Handler().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/discover", bytes.NewBufferString(body)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", response.Code, response.Body.String())
+	}
+	var report discovery.Report
+	if err := json.Unmarshal(response.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.ScriptEndpoints) != 1 || report.ScriptEndpoints[0].Method != "DELETE" || report.ScriptEndpoints[0].Path != "/api/cart/{param}" {
+		t.Errorf("scriptEndpoints = %+v", report.ScriptEndpoints)
+	}
+}

@@ -5,19 +5,20 @@ import (
 )
 
 type Report struct {
-	Page        PageInfo        `json:"page"`
-	Outcome     string          `json:"outcome"`
-	Summary     Summary         `json:"summary"`
-	Endpoints   []Endpoint      `json:"endpoints"`
-	Evidence    []Evidence      `json:"evidence,omitempty"`
-	Protocols   []Signal        `json:"protocols"`
-	Auth        []Signal        `json:"auth"`
-	Protections []Signal        `json:"protections"`
-	Sequences   []Sequence      `json:"sequences,omitempty"`
-	Pagination  []Signal        `json:"pagination"`
-	DataSources []DataSource    `json:"dataSources"`
-	Warnings    []string        `json:"warnings"`
-	Attempts    []fetch.Attempt `json:"attempts,omitempty"`
+	Page            PageInfo         `json:"page"`
+	Outcome         string           `json:"outcome"`
+	Summary         Summary          `json:"summary"`
+	Endpoints       []Endpoint       `json:"endpoints"`
+	Evidence        []Evidence       `json:"evidence,omitempty"`
+	Protocols       []Signal         `json:"protocols"`
+	Auth            []Signal         `json:"auth"`
+	Protections     []Signal         `json:"protections"`
+	Sequences       []Sequence       `json:"sequences,omitempty"`
+	Pagination      []Signal         `json:"pagination"`
+	DataSources     []DataSource     `json:"dataSources"`
+	ScriptEndpoints []ScriptEndpoint `json:"scriptEndpoints,omitempty"`
+	Warnings        []string         `json:"warnings"`
+	Attempts        []fetch.Attempt  `json:"attempts,omitempty"`
 }
 
 type PageInfo struct {
@@ -29,14 +30,16 @@ type PageInfo struct {
 }
 
 type Summary struct {
-	Requests      int   `json:"requests"`
-	DataRequests  int   `json:"dataRequests"`
-	NoiseRequests int   `json:"noiseRequests"`
-	EndpointCount int   `json:"endpointCount"`
-	Dropped       int   `json:"dropped"`
-	DurationMS    int64 `json:"durationMs"`
-	Incomplete    int   `json:"incomplete"`
-	Truncated     int   `json:"truncated"`
+	Requests        int   `json:"requests"`
+	DataRequests    int   `json:"dataRequests"`
+	NoiseRequests   int   `json:"noiseRequests"`
+	EndpointCount   int   `json:"endpointCount"`
+	Dropped         int   `json:"dropped"`
+	DurationMS      int64 `json:"durationMs"`
+	Incomplete      int   `json:"incomplete"`
+	Truncated       int   `json:"truncated"`
+	ScriptsScanned  int   `json:"scriptsScanned,omitempty"`
+	ScriptEndpoints int   `json:"scriptEndpointCount,omitempty"`
 }
 
 type Endpoint struct {

@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/PuerkitoBio/goquery"
 	"github.com/simonbalfe/pagelode/pkg/fetch"
+	"github.com/simonbalfe/pagelode/pkg/jsscan"
 )
 
 const (
@@ -42,6 +43,11 @@ type Browser interface {
 type crawlTarget struct {
 	url   string
 	depth int
+}
+
+type scriptRef struct {
+	url  string
+	page string
 }
 
 type crawled struct {
@@ -82,7 +88,7 @@ func (s *Service) crawl(ctx context.Context, current *run, start string, rules r
 	for depth := 0; depth < current.request.Depth && len(level) > 0; depth++ {
 		expand := depth+1 < current.request.Depth
 		var next []crawlTarget
-		var scripts []string
+		var scripts []scriptRef
 		for len(level) > 0 && !current.full() && ctx.Err() == nil {
 			if current.report.Summary.PagesCrawled >= maximumCrawlPages {
 				current.warn("crawl page limit reached")
@@ -156,7 +162,7 @@ func (c *crawler) fetch(ctx context.Context, target crawlTarget) crawled {
 	return crawled{target: target, document: document, err: err}
 }
 
-func (c *crawler) consume(result crawled, expand bool, next *[]crawlTarget, scripts *[]string) {
+func (c *crawler) consume(result crawled, expand bool, next *[]crawlTarget, scripts *[]scriptRef) {
 	r := c.run
 	document, target := result.document, result.target
 	if r.request.Types && result.err == nil {
@@ -221,14 +227,14 @@ func (c *crawler) consume(result crawled, expand bool, next *[]crawlTarget, scri
 	}
 
 	if base, err := url.Parse(finalURL); err == nil {
-		for _, script := range ScriptURLs(document.HTML, base) {
+		for _, script := range jsscan.ScriptURLs(document.HTML, base) {
 			if !c.scripts[script] && len(c.scripts) < maximumScripts {
 				c.scripts[script] = true
-				*scripts = append(*scripts, script)
+				*scripts = append(*scripts, scriptRef{url: script, page: finalURL})
 			}
 		}
 	}
-	r.addEndpoints(ScriptEndpoints(inlineScripts(document.HTML)), finalURL)
+	r.addEndpoints(jsscan.Endpoints(jsscan.Inline(document.HTML)), finalURL)
 }
 
 func (c *crawler) enqueue(link string, depth int, next *[]crawlTarget) {
@@ -247,11 +253,15 @@ func (c *crawler) enqueue(link string, depth int, next *[]crawlTarget) {
 	*next = append(*next, crawlTarget{url: link, depth: depth})
 }
 
-func (c *crawler) readScripts(ctx context.Context, scripts []string) error {
+func (c *crawler) readScripts(ctx context.Context, scripts []scriptRef) error {
 	if len(scripts) == 0 || ctx.Err() != nil {
 		return nil
 	}
-	for _, result := range c.service.loadAll(ctx, scripts) {
+	targets := make([]string, len(scripts))
+	for i, script := range scripts {
+		targets[i] = script.url
+	}
+	for i, result := range c.service.loadAll(ctx, targets) {
 		if errors.Is(result.err, fetch.ErrSaturated) {
 			return result.err
 		}
@@ -262,7 +272,7 @@ func (c *crawler) readScripts(ctx context.Context, scripts []string) error {
 		if source == "" {
 			source = result.document.HTML
 		}
-		c.run.addEndpoints(ScriptEndpoints(source), result.finalURL())
+		c.run.addEndpoints(jsscan.Endpoints(source), scripts[i].page)
 	}
 	return nil
 }
@@ -279,26 +289,25 @@ func (s *Service) runBrowser(ctx context.Context, call func(context.Context) (fe
 	return document, err
 }
 
-func (r *run) addEndpoints(paths []string, base string) {
-	for _, path := range paths {
-		endpoint := r.scope.normalize(path, base)
-		if endpoint == "" || r.endpointSeen[endpoint] || len(r.report.Endpoints) >= maximumEndpoints {
+func (r *run) addEndpoints(endpoints []jsscan.Endpoint, base string) {
+	for _, found := range endpoints {
+		endpoint := strings.ReplaceAll(r.scope.normalize(found.URL, base), "%7Bparam%7D", jsscan.Placeholder)
+		if endpoint == "" {
 			continue
 		}
-		r.endpointSeen[endpoint] = true
-		r.report.Endpoints = append(r.report.Endpoints, endpoint)
+		if !r.endpointSeen[endpoint] {
+			if len(r.report.Endpoints) >= maximumEndpoints {
+				continue
+			}
+			r.endpointSeen[endpoint] = true
+			r.report.Endpoints = append(r.report.Endpoints, endpoint)
+		}
+		if found.Method == "" || slices.Contains(r.report.EndpointMethods[endpoint], found.Method) {
+			continue
+		}
+		if r.report.EndpointMethods == nil {
+			r.report.EndpointMethods = map[string][]string{}
+		}
+		r.report.EndpointMethods[endpoint] = append(r.report.EndpointMethods[endpoint], found.Method)
 	}
-}
-
-func inlineScripts(rawHTML string) string {
-	dom, err := goquery.NewDocumentFromReader(strings.NewReader(rawHTML))
-	if err != nil {
-		return ""
-	}
-	var combined strings.Builder
-	dom.Find("script:not([src])").Each(func(_ int, selection *goquery.Selection) {
-		combined.WriteString(selection.Text())
-		combined.WriteByte('\n')
-	})
-	return combined.String()
 }

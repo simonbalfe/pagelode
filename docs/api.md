@@ -58,7 +58,7 @@ The API serves the same operations as the CLI:
 | `POST /extract` | `pagelode <URL>` | `{"url", "maxChars", "mode", "scroll", "engine", "waitFor", "imageAlt", "keepChrome", "toggles", "blockAssets", "tech"}` |
 | `POST /check` | `pagelode check` | `{"url", "tech", "english", "noRender", "blockAssets"}` |
 | `POST /map` | `pagelode map` | `{"url", "limit", "maxDurationMs", "subdomains", "include", "exclude", "depth", "render", "explore", "types", "blockAssets"}` |
-| `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "verbose"}` or `{"har"}` for an offline capture |
+| `POST /discover` | `pagelode map endpoints` | `{"url", "waitMs", "profile", "stealth", "scripts", "verbose"}` or `{"har", "scripts"}` for an offline capture |
 | `POST /emails` | `pagelode emails` | `{"url", "maxPages", "maxEmails", "maxDurationMs", "profile", "render", "addresses"}` |
 | `POST /google` | `pagelode google` | `{"query", "aiOverview"}` |
 | `GET /healthz` | none | none |

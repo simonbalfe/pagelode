@@ -57,11 +57,13 @@ The database URL comes from --database or PAGELODE_DATABASE_URL. The flags below
 			long: `Loads a page in the browser service, captures its network traffic, and prints a JSON
 report of endpoint groups, request and response field types, authentication signals,
 pagination candidates, and data sources. With --har it analyzes a saved capture and
-opens no browser.`,
+opens no browser. --scripts also scans the page's JavaScript for endpoints the capture
+did not call and lists them separately as unverified scriptEndpoints.`,
 			usage: []string{"pagelode map endpoints [flags] <URL>", "pagelode map endpoints --har <capture.har> [flags] [<URL>]"},
 			examples: []string{
 				"pagelode map endpoints https://example.com/listings",
 				"pagelode map endpoints --wait-ms 3000 --verbose https://example.com/listings",
+				"pagelode map endpoints --scripts https://example.com/app",
 				"pagelode map endpoints --har capture.har",
 				"pagelode map endpoints --profile account https://example.com/dashboard",
 			},

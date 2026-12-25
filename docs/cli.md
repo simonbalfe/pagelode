@@ -20,8 +20,8 @@ pagelode extract batch run [--http-workers 1000] [--browser-workers -1] [--out d
 pagelode extract batch status | retry [--state failed|dead]
 pagelode check [--tech] [--english] [--no-render] [--json] <URL>
 pagelode map [--limit 500] [--max-duration 30s] [--depth 2] [--render never] [--explore] [--include <path>] [--exclude <path>] [--subdomains] [--types] [--json] <URL>
-pagelode map endpoints [--wait-ms 1500] [--profile <name>] [--stealth] [--verbose] <URL>
-pagelode map endpoints --har <capture.har> [<URL>]
+pagelode map endpoints [--wait-ms 1500] [--profile <name>] [--stealth] [--scripts] [--verbose] <URL>
+pagelode map endpoints --har <capture.har> [--scripts] [<URL>]
 pagelode emails [--max-pages 20] [--max-emails 100] [--max-duration 30s] [--render auto] [--profile <name>] [--addresses] [--verbose] <URL>
 pagelode emails --input <file|-> [--database <postgres-url>] [--workers 32] [--max-pages 8] [--max-emails 50] [--max-duration 20s] [--render never] [--addresses]
 pagelode google [--ai-overview] [--json] <query>
@@ -91,7 +91,7 @@ Lists the page URLs of one site, one per line. See [site mapping](map.md) for cr
 | `--explore` | off | Scroll and click safe controls on the start page to reveal links; needs `--render auto` or `always` |
 | `--block-assets` | off | Skip images, fonts, media, and video hosts in browser renders, including `--explore`; see [asset blocking](browser-service.md#asset-blocking) |
 | `--types` | off | Pick the best `about`, `team`, `products_services`, `contact`, `pricing`, `careers`, and other typed pages from the start page's links, falling back to sitemap URLs. Prints `type<TAB>url` lines instead of the URL list; with `--json` the report gains `pages`. See [page types](map.md#page-types) |
-| `--json`, `-j` | off | Print the report: each URL with its `source` (`sitemap`, `page`, `link`, `rendered`, or `explore`) and `lastModified`, plus `endpoints`, `templates`, crawl counts, and warnings |
+| `--json`, `-j` | off | Print the report: each URL with its `source` (`sitemap`, `page`, `link`, `rendered`, or `explore`) and `lastModified`, plus `endpoints` (with `endpointMethods` where a call site names the method), `templates`, crawl counts, and warnings |
 
 ### `pagelode map endpoints`
 
@@ -104,6 +104,7 @@ Captures one page's network traffic in the browser service and prints a JSON rep
 | `--stealth` | off | Refuse to run unless `PAGELODE_PROXY_URL` is set. Every capture already uses the Patchright browser service |
 | `--verbose` | off | Include request evidence, matching scores, and loading details |
 | `--har` | none | Analyze a HAR file instead of opening a browser. An optional URL names the page it came from |
+| `--scripts` | off | Also scan the page's JavaScript and list endpoints it references but the capture did not call as unverified `scriptEndpoints`. With `--har`, only script bodies in the HAR are scanned |
 
 ## `pagelode check`
 

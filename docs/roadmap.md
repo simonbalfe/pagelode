@@ -22,7 +22,7 @@ Implemented today:
 
 - Markdown extraction through `POST /extract` and the CLI.
 - Site mapping through `POST /map` and `pagelode map`: robots.txt, sitemap indexes and gzip sitemaps, breadth-first link crawling with URL-shape sampling, near-duplicate skipping and robots disallow rules, endpoint paths from scripts, path templates, optional browser rendering and exploration, host and path scoping, and canonical deduplication.
-- Per-page network discovery through `POST /discover`, including HAR analysis.
+- Per-page network discovery through `POST /discover`, including HAR analysis and optional unverified endpoints scanned from the page's JavaScript (`--scripts`).
 - Printing Press endpoint classification and grouping.
 - Named authenticated Patchright profiles, including session-cookie persistence.
 - Compact discovery reports with optional verbose request evidence.

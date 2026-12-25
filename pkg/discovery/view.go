@@ -19,6 +19,9 @@ func reportView(report Report, verbose bool) Report {
 			signals[i].Evidence = nil
 		}
 	}
+	for i := range report.ScriptEndpoints {
+		report.ScriptEndpoints[i].Snippet = ""
+	}
 	for i := range report.DataSources {
 		report.DataSources[i].Evidence = nil
 	}

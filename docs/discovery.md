@@ -6,6 +6,8 @@ tags: [discovery, endpoints, har, profiles]
 sources:
   - resource: ../pkg/discovery/
     title: Discovery analyzer
+  - resource: ../pkg/jsscan/
+    title: JavaScript endpoint scanner
   - resource: ../internal/api/discover.go
     title: Discover HTTP handler
   - resource: ../internal/cli/endpoints.go
@@ -32,6 +34,7 @@ pagelode map endpoints https://example.com/listings
 pagelode map endpoints --wait-ms 3000 https://example.com/listings
 pagelode map endpoints --har capture.har
 pagelode map endpoints --verbose https://example.com/listings
+pagelode map endpoints --scripts https://example.com/listings
 pagelode map endpoints --stealth https://example.com/listings
 ```
 
@@ -47,7 +50,7 @@ curl -sS http://localhost:8083/discover \
   -d '{"url":"https://example.com/listings","waitMs":1500}'
 ```
 
-For offline traffic, send `{"har":{"log":{"entries":[...]}}}`. `url` is optional with HAR input; `waitMs` and `stealth` apply to live discovery. Request bodies are limited to 4 MiB.
+For offline traffic, send `{"har":{"log":{"entries":[...]}}}`. `url` is optional with HAR input; `waitMs` and `stealth` apply to live discovery. `"scripts": true` (CLI `--scripts`) adds [script endpoints](#script-endpoints) for live and HAR input. Request bodies are limited to 4 MiB.
 
 Malformed input returns HTTP 400, a saturated queue returns 429, a request deadline returns 408, a stealth request on a server without `PAGELODE_PROXY_URL` returns 503, and a browser capture failure returns 502. A captured page that remains blocked returns a report with `outcome: "blocked"`; a missing page returns `outcome: "dead"`. Other completed analyses return `outcome: "ok"`, including pages where no API was observed.
 
@@ -65,6 +68,7 @@ Malformed input returns HTTP 400, a saturated queue returns 429, a request deadl
 | `sequences` (verbose) | Observed request order; it does not establish causal dependencies |
 | `pagination` | Candidate query/body cursor, page, offset, limit, next-page fields, and next-link headers |
 | `dataSources` | Candidate JSON arrays/objects and embedded JSON script blocks |
+| `scriptEndpoints` (with `scripts`) | Endpoints referenced in the page's JavaScript but not observed in the captured traffic; unverified |
 | `warnings` | Capture gaps and limits affecting analysis |
 | `attempts` (verbose) | Browser loading and classification evidence |
 
@@ -89,6 +93,43 @@ For example, a response containing listing records may produce:
 ```
 
 This is an endpoint excerpt. Verbose responses also identify evidence. Reports include candidate pagination such as `$.nextCursor`. Schema types are inferred from the captured samples; they describe observed values rather than an authoritative API schema.
+
+## Script endpoints
+
+Captured traffic only shows the requests a page made while it was observed. With `--scripts` (API `"scripts": true`) discovery also scans the page's JavaScript and lists endpoints the scripts reference but the capture did not call, such as a cart or delete call behind a button. Observed traffic stays the primary report; script endpoints are a separate, unverified list.
+
+Scripts come from the captured traffic (including chunks loaded after navigation) and from the page's `<script src>` tags, plus inline scripts. Only scripts from the page's site (its registrable domain, so `static.example.com` counts for `www.example.com`) or an app CDN (CloudFront, Akamai, Azure CDN, Fastly, Bunny, Shopify CDN) are read, at most 20 per page. Common library and framework runtime files are skipped by file name using Katana's library list, matched only at the start of the file name or after `-`, `.`, `_`, or `~`, so `jquery.min.js`, `react-dom.production.min.js`, `chunk-vendors.*.js`, and Next.js `framework-*.js`, `webpack-*.js`, and `polyfills-*.js` are skipped while `pages/_app-*.js`, `main.*.js`, and numbered chunks are scanned. A body already in the capture or HAR is used as is; other scripts are fetched once over the HTTP client (10 seconds each, four at a time). HAR input never fetches: scripts without a body in the HAR are counted in a warning. Each script is read up to 2 MiB and a page up to 8 MiB in total.
+
+The scanner (`pkg/jsscan`, shared with [`pagelode map`](map.md)) is pure Go because the build is `CGO_ENABLED=0` and jsluice needs tree-sitter. It reproduces jsluice's call-site matchers with a small expression reader:
+
+| Source | Example | Reported |
+|---|---|---|
+| `fetch` and `new Request`, with the `method` of a literal init object (`GET` when there is none, unknown when the init is a variable) | `fetch("/api/cart", {method: "POST"})` | `POST /api/cart` |
+| axios, Angular `$http`, ky, got, superagent, and other `.get`/`.post`/`.put`/`.patch`/`.delete`/`.head`/`.options` calls whose first argument looks like a URL | `axios.delete("/api/items/" + id)` | `DELETE /api/items/{param}` |
+| Config objects for `axios({...})`, `$http({...})`, and `$.ajax` (`url`, `method` or `type`) | `$.ajax({url: "/api/orders", type: "POST"})` | `POST /api/orders` |
+| `XMLHttpRequest.open` | `xhr.open("PATCH", "/api/profile")` | `PATCH /api/profile` |
+| `new WebSocket`, `new EventSource`, `new URL(path, base)` | `new WebSocket("wss://rt.example.com/live")` | `websocket` protocol |
+| Quoted paths and absolute URLs, plus Katana's LinkFinder-style `relativeEndpointsRegex` | `const api = "/api/v2/search"` | `kind: "string"` |
+
+Template literals and string concatenation keep their literal parts: `${...}` and non-literal operands become `{param}`, and a leading variable before a `/` (a base URL) is dropped, so the path resolves against the page origin. Route patterns such as `/api/rss/:path*` also become `{param}`. Data, `javascript:`, `mailto:`, and `blob:` URLs, MIME types, static assets, `node_modules` paths, reserved hosts (`*.invalid`, `*.test`, `localhost`, `example.com`, `www.w3.org`), values over 200 characters, and values with whitespace, backslashes, literal braces, or regular-expression syntax (`$`, `^`, `|`, brackets) are dropped. Lines over 32 KiB that contain no code tokens (`function`, `=>`, `fetch(`, `return `) are skipped as data blobs, after Katana's practice of skipping long minified data lines; each script yields at most 500 candidates.
+
+Discovery then resolves each candidate against the final page URL and keeps it only when it was not observed: its host and normalized path (with `{id}`, `{uuid}`, `{hash}`, and `{param}` treated as the same placeholder) match no captured request. Call-site results are kept unless they are static assets or on the default blocklist; plain strings must also look like an API (`/api/`, `/v1/`–`/v3/`, `/rest/`, `/rpc/`, `/graphql`, `/data/`, `/.well-known/`, `/oauth/`, a server extension such as `.json` or `.php`, or a WebSocket URL), which drops client-side routes such as `/pricing`. Results are de-duplicated by host, path, and method, capped at 200, and classified with the protocol rules below (`graphql`, `websocket`, `sse`, `trpc`, and so on), falling back to `rest` for API-looking paths and `http` otherwise.
+
+```json
+{
+  "url": "https://example.com/api/cart/{param}",
+  "host": "example.com",
+  "method": "POST",
+  "path": "/api/cart/{param}",
+  "protocol": "rest",
+  "kind": "call",
+  "call": "axios.post",
+  "source": "https://static.example.com/app.4f2a.js",
+  "status": "unverified"
+}
+```
+
+`method` is omitted when the script does not say; `kind` is `call` for a recognised call site and `string` for a bare literal; `source` is the script URL or `inline`. Verbose reports add the matching source `snippet`. `summary.scriptsScanned` and `summary.scriptEndpointCount` count the work, and a warning marks the list unverified. Query values are redacted as in the rest of the report. Expect some false positives: third-party SDK endpoints configured through the page's own origin (an analytics client's `/api/surveys/`), route tables, and URLs built from variables the scanner cannot resolve.
 
 ## Endpoint matching
 
@@ -174,6 +215,8 @@ Header values and raw request/response bodies are private capture inputs. Public
 | `pkg/discovery/schema.go` | Observed JSON/form/query shapes |
 | `pkg/discovery/signals.go` | Protocol, auth, pagination, and protection analysis |
 | `pkg/discovery/har.go` | Offline HAR normalization |
+| `pkg/discovery/scripts.go` | Script selection, fetching, and unverified script endpoints |
+| `pkg/jsscan/` | Pure-Go JavaScript endpoint scanner, library skipping, and script URL selection shared with `map` |
 | `internal/api/discover.go` | HTTP interface |
 | `internal/cli/endpoints.go` | CLI interface |
 

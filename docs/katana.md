@@ -8,13 +8,15 @@ sources:
     title: Katana repository
   - resource: ../pkg/sitemap/
     title: Site mapping package
+  - resource: ../pkg/jsscan/
+    title: JavaScript endpoint scanner
   - resource: ../pkg/discovery/classifier.go
     title: Endpoint classifier
 generated: { by: human:simon, at: 2026-10-20T22:08:52Z }
 ---
 # What PageLode can take from Katana
 
-[Katana](https://github.com/projectdiscovery/katana) is ProjectDiscovery's Go crawler (MIT, about 17.7k stars). This page records what in it is useful to PageLode, read from its source on 19 October 2026. The [roadmap](roadmap.md) owns priorities. Status on 20 October 2026: URL-shape sampling, content-similarity skipping, cycle-safe breadth-first crawling, robots rules, and regex endpoint extraction from scripts are implemented in `pagelode map`; jsluice is not used because it needs cgo and the build is `CGO_ENABLED=0`. Endpoint classification gaps (SOAP, GraphQL variants, gRPC-Web, auth schemes) are closed in discovery. Katana's headless engine and stealth remain unused by design. Ported ideas are credited in `licenses/katana.txt`.
+[Katana](https://github.com/projectdiscovery/katana) is ProjectDiscovery's Go crawler (MIT, about 17.7k stars). This page records what in it is useful to PageLode, read from its source on 19 October 2026. The [roadmap](roadmap.md) owns priorities. Status on 28 October 2026: URL-shape sampling, content-similarity skipping, cycle-safe breadth-first crawling, and robots rules are implemented in `pagelode map`. JavaScript endpoint scanning lives in `pkg/jsscan`, shared by `pagelode map` and `pagelode map endpoints --scripts`: Katana's `relativeEndpointsRegex`, pure-Go call-site extraction matching what jsluice reports (`fetch`, XHR, jQuery, axios-style clients, WebSocket, EventSource, `new URL`, with methods, template literals, and concatenation), Katana's common-library file skipping, and its long-line skip. jsluice itself is still not used because it needs cgo (tree-sitter) and the build is `CGO_ENABLED=0`. Endpoint classification gaps (SOAP, GraphQL variants, gRPC-Web, auth schemes) are closed in discovery. Katana's headless engine and stealth remain unused by design. The endpoint regex and library list are adapted from [Katana](https://github.com/projectdiscovery/katana) (MIT).
 
 ## How Katana is built
 
@@ -44,8 +46,8 @@ Worth reusing from its headless code, implemented in the service rather than wit
 
 | Katana feature | What it does | Where it fits in PageLode |
 |---|---|---|
-| `-jc` JavaScript crawling | Parses fetched JavaScript files for paths and URLs | Discovery today only sees requests the page actually made. Parsing the page's scripts finds endpoints behind clicks and routes not taken during the capture |
-| `-jsl` jsluice (BishopFox, Go library) | AST-based extraction of URLs, `fetch`/XHR calls, and secrets from JavaScript | The library to use for the above; Katana marks it memory-intensive, so bound file size and count |
+| `-jc` JavaScript crawling | Parses fetched JavaScript files for paths and URLs | Done: `relativeEndpointsRegex` runs in `pkg/jsscan` for `map` and for `map endpoints --scripts`, which lists endpoints behind clicks and routes not taken during the capture as unverified `scriptEndpoints` ([script endpoints](discovery.md#script-endpoints)) |
+| `-jsl` jsluice (BishopFox, Go library) | AST-based extraction of URLs, `fetch`/XHR calls, and secrets from JavaScript, skipping common library files | Excluded: it needs cgo. Its URL call-site matchers (with methods, `${}` and `+` placeholders) are reproduced in pure Go, and `CommonJSLibraryFileRegex` skips libraries by file name, anchored to name boundaries and extended with Next.js `framework`, `webpack`, and `runtime` chunks. Bounded at 20 scripts, 2 MiB each, 8 MiB per page, and 500 candidates per script; secret detection is not ported |
 | Knowledge base `-kb-endpoints` | Classifies each request as REST, GraphQL, SOAP, or XHR from method, path, content types, and `SOAPAction`; records auth scheme and parameter names | Matches discovery's endpoint groups and auth signals; compare its `classify` rules with `pkg/discovery/classifier.go` and adopt missing GraphQL and SOAP cases |
 | `-fx` form extraction | Records forms, inputs, textareas, and selects | Input for the planned authenticated scans and form-driven collection |
 | `-kf` known files | Crawls `robots.txt` and `sitemap.xml` | Already covered by `pagelode map` |
@@ -66,7 +68,7 @@ Worth reusing from its headless code, implemented in the service rather than wit
 ## Suggested order
 
 1. **Escalation fixes from the [HTTP coverage benchmark](browser-routing.md#http-coverage-benchmark)** (no Katana code): about 9% of URLs reached the browser without a browser being able to help.
-2. **Script endpoint extraction** (done in `map` with a pure-Go regex scan; jsluice would need cgo).
+2. **Script endpoint extraction** (done in `map` and `map endpoints --scripts` with pure-Go call-site extraction and library skipping; jsluice would need cgo).
 3. **URL-shape and content-similarity filters** (done in `map`; email budgets still to do).
 4. **Endpoint classification rules** for GraphQL and SOAP (done in discovery).
 5. **URL-change poll** in the service's quiet wait for client-side routed apps.
