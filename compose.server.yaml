@@ -1,0 +1,174 @@
+services:
+  browser:
+    image: ghcr.io/simonbalfe/pagelode-quickenrich-browser:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: browser-service/Dockerfile
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8090:8090"
+    environment:
+      BROWSER_SERVICE_TOKEN: ${BROWSER_SERVICE_TOKEN:?set BROWSER_SERVICE_TOKEN}
+      BROWSER_SERVICE_CONCURRENCY: ${BROWSER_SERVICE_CONCURRENCY:-12}
+      BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY: ${BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY:-16}
+      BROWSER_SERVICE_MAX_SESSIONS: ${BROWSER_SERVICE_MAX_SESSIONS:-2}
+      TZ: America/New_York
+    volumes:
+      - browser-data:/data
+    shm_size: ${BROWSER_SHM_SIZE:-2gb}
+    mem_limit: ${BROWSER_MEM_LIMIT:-8g}
+    cpus: ${BROWSER_CPUS:-5}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  crawler:
+    image: ghcr.io/simonbalfe/pagelode-quickenrich:${IMAGE_TAG:-latest}
+    build: .
+    profiles: ["run"]
+    environment:
+      PAGELODE_BROWSER_URL: http://browser:8090
+      PAGELODE_BROWSER_TOKEN: ${BROWSER_SERVICE_TOKEN:?set BROWSER_SERVICE_TOKEN}
+      PAGELODE_BROWSER_NODE_SLOTS: ${BROWSER_SERVICE_CONCURRENCY:-12}
+      PAGELODE_LIGHTPANDA_NODE_SLOTS: ${BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY:-16}
+      PAGELODE_SITE_CONCURRENCY: ${PAGELODE_SITE_CONCURRENCY:-120}
+      PAGELODE_HOST_LIMIT: ${PAGELODE_HOST_LIMIT:-20}
+      PAGELODE_DNS_CONCURRENCY: ${PAGELODE_DNS_CONCURRENCY:-64}
+      PAGELODE_SITE_TIMEOUT: ${PAGELODE_SITE_TIMEOUT:-90s}
+      PAGELODE_PROBES: ${PAGELODE_PROBES:-on}
+      PAGELODE_SITEMAP: ${PAGELODE_SITEMAP:-always}
+      PAGELODE_REGISTRY_CONCURRENCY: ${PAGELODE_REGISTRY_CONCURRENCY:-8}
+      PAGELODE_BROWSER_BLOCK_ASSETS: "true"
+      PAGELODE_RENDER: ${PAGELODE_RENDER:-auto}
+      PAGELODE_PROXY_URL: ${PAGELODE_PROXY_URL:-}
+      PAGELODE_AD_LIBRARY_PROXY: ${PAGELODE_AD_LIBRARY_PROXY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      PAGELODE_LLM_MODEL: ${PAGELODE_LLM_MODEL:-}
+      PAGELODE_LLM_NO_THINKING: ${PAGELODE_LLM_NO_THINKING:-}
+      PAGELODE_LLM_PROVIDER_SORT: ${PAGELODE_LLM_PROVIDER_SORT:-}
+    volumes:
+      - ./data:/data
+    depends_on:
+      browser:
+        condition: service_healthy
+
+  shards:
+    image: ghcr.io/simonbalfe/pagelode-quickenrich:${IMAGE_TAG:-latest}
+    build: .
+    profiles: ["shards"]
+    command: ["shards", "run", "--run", "${PAGELODE_SHARD_RUN:-}", "--work", "/data/shards", "--hold"]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      PAGELODE_BROWSER_URL: http://browser:8090
+      PAGELODE_BROWSER_TOKEN: ${BROWSER_SERVICE_TOKEN:?set BROWSER_SERVICE_TOKEN}
+      PAGELODE_BROWSER_NODE_SLOTS: ${BROWSER_SERVICE_CONCURRENCY:-12}
+      PAGELODE_LIGHTPANDA_NODE_SLOTS: ${BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY:-16}
+      PAGELODE_SITE_CONCURRENCY: ${PAGELODE_SITE_CONCURRENCY:-120}
+      PAGELODE_HOST_LIMIT: ${PAGELODE_HOST_LIMIT:-20}
+      PAGELODE_DNS_CONCURRENCY: ${PAGELODE_DNS_CONCURRENCY:-64}
+      PAGELODE_SITE_TIMEOUT: ${PAGELODE_SITE_TIMEOUT:-90s}
+      PAGELODE_PROBES: ${PAGELODE_PROBES:-on}
+      PAGELODE_SITEMAP: ${PAGELODE_SITEMAP:-always}
+      PAGELODE_REGISTRY_CONCURRENCY: ${PAGELODE_REGISTRY_CONCURRENCY:-8}
+      PAGELODE_BROWSER_BLOCK_ASSETS: "true"
+      PAGELODE_RENDER: ${PAGELODE_RENDER:-auto}
+      PAGELODE_PROXY_URL: ""
+      PAGELODE_AD_LIBRARY_PROXY: ""
+      PAGELODE_R2_ENDPOINT: ${PAGELODE_R2_ENDPOINT:-}
+      PAGELODE_R2_ACCESS_KEY_ID: ${PAGELODE_R2_ACCESS_KEY_ID:-}
+      PAGELODE_R2_SECRET_ACCESS_KEY: ${PAGELODE_R2_SECRET_ACCESS_KEY:-}
+      PAGELODE_R2_BUCKET: ${PAGELODE_R2_BUCKET:-quickenrich-data}
+      PAGELODE_SLACK_WEBHOOK_URL: ${PAGELODE_SLACK_WEBHOOK_URL:-}
+      PAGELODE_SLACK_BOT_TOKEN: ${PAGELODE_SLACK_BOT_TOKEN:-}
+      PAGELODE_SLACK_CHANNEL: ${PAGELODE_SLACK_CHANNEL:-}
+      PAGELODE_TELEMETRY_URL: ${PAGELODE_TELEMETRY_URL:-}
+      PAGELODE_TELEMETRY_KEY: ${PAGELODE_TELEMETRY_KEY:-}
+    volumes:
+      - ./data:/data
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    depends_on:
+      browser:
+        condition: service_healthy
+
+  api:
+    image: ghcr.io/simonbalfe/pagelode-quickenrich:${IMAGE_TAG:-latest}
+    build: .
+    command: ["serve"]
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8095:8095"
+    environment:
+      PAGELODE_API_KEYS: ${PAGELODE_API_KEYS:?set PAGELODE_API_KEYS}
+      PAGELODE_API_DIR: /data/batches
+      PAGELODE_PPROF_ADDR: ${PAGELODE_PPROF_ADDR:-127.0.0.1:6060}
+      PAGELODE_BROWSER_URL: http://browser:8090
+      PAGELODE_BROWSER_TOKEN: ${BROWSER_SERVICE_TOKEN:?set BROWSER_SERVICE_TOKEN}
+      PAGELODE_BROWSER_NODE_SLOTS: ${BROWSER_SERVICE_CONCURRENCY:-12}
+      PAGELODE_LIGHTPANDA_NODE_SLOTS: ${BROWSER_SERVICE_LIGHTPANDA_CONCURRENCY:-16}
+      PAGELODE_SITE_CONCURRENCY: ${PAGELODE_SITE_CONCURRENCY:-120}
+      PAGELODE_HOST_LIMIT: ${PAGELODE_HOST_LIMIT:-20}
+      PAGELODE_DNS_CONCURRENCY: ${PAGELODE_DNS_CONCURRENCY:-64}
+      PAGELODE_SITE_TIMEOUT: ${PAGELODE_SITE_TIMEOUT:-90s}
+      PAGELODE_PROBES: ${PAGELODE_PROBES:-on}
+      PAGELODE_SITEMAP: ${PAGELODE_SITEMAP:-always}
+      PAGELODE_REGISTRY_CONCURRENCY: ${PAGELODE_REGISTRY_CONCURRENCY:-8}
+      PAGELODE_BROWSER_BLOCK_ASSETS: "true"
+      PAGELODE_RENDER: ${PAGELODE_RENDER:-auto}
+      PAGELODE_PROXY_URL: ${PAGELODE_PROXY_URL:-}
+      PAGELODE_AD_LIBRARY_PROXY: ${PAGELODE_AD_LIBRARY_PROXY:-}
+      PAGELODE_R2_ENDPOINT: ${PAGELODE_R2_ENDPOINT:-}
+      PAGELODE_R2_ACCESS_KEY_ID: ${PAGELODE_R2_ACCESS_KEY_ID:-}
+      PAGELODE_R2_SECRET_ACCESS_KEY: ${PAGELODE_R2_SECRET_ACCESS_KEY:-}
+      PAGELODE_R2_BUCKET: ${PAGELODE_R2_BUCKET:-quickenrich-data}
+      PAGELODE_ARCHIVE_INTERVAL: ${PAGELODE_ARCHIVE_INTERVAL:-5m}
+      PAGELODE_SLACK_WEBHOOK_URL: ${PAGELODE_SLACK_WEBHOOK_URL:-}
+      PAGELODE_SLACK_BOT_TOKEN: ${PAGELODE_SLACK_BOT_TOKEN:-}
+      PAGELODE_SLACK_CHANNEL: ${PAGELODE_SLACK_CHANNEL:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      PAGELODE_LLM_MODEL: ${PAGELODE_LLM_MODEL:-}
+      PAGELODE_LLM_NO_THINKING: ${PAGELODE_LLM_NO_THINKING:-}
+      PAGELODE_LLM_PROVIDER_SORT: ${PAGELODE_LLM_PROVIDER_SORT:-}
+    volumes:
+      - ./data:/data
+    mem_limit: ${API_MEM_LIMIT:-4g}
+    cpus: ${API_CPUS:-3}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    depends_on:
+      browser:
+        condition: service_healthy
+
+  dozzle:
+    image: amir20/dozzle:v10.6.11
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8082:8080"
+    environment:
+      DOZZLE_NO_ANALYTICS: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  browser-data:

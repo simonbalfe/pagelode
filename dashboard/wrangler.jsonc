@@ -1,0 +1,46 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "quickenrich-signals",
+  "account_id": "ac4542261404facc325b2e023535b26a",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "QE_API_URL": "https://quickenrich.simonbalfe.com"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "8128dbe6f65f411f878fd2644e38b52f"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "DATA_BUCKET",
+      "bucket_name": "quickenrich-data"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SHARD_LIVE",
+        "class_name": "ShardLive"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ShardLive"]
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}
